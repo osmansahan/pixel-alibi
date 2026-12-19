@@ -1,0 +1,629 @@
+// Pixel Alibi interface. All numbers shown here are recomputed live with
+// the modules in src/ — nothing is hard-coded from the 100-seed reference.
+
+import { createExperiment } from "./experiment.mjs";
+import { CONDITIONS } from "./split.mjs";
+import { buildEvidence, parseEvidenceText, replayEvidence, DEFAULT_MAX_BYTES } from "./evidence.mjs";
+import {
+  affectedDisplay,
+  buildInspectorModel,
+  expectedAccuracy,
+  formatCount,
+  formatPercent,
+  validateSeedInput,
+} from "./ui.mjs";
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  statAccuracy: $("statAccuracy"),
+  statCorrect: $("statCorrect"),
+  statSameSource: $("statSameSource"),
+  statExpected: $("statExpected"),
+  statExpectedDetail: $("statExpectedDetail"),
+  statState: $("statState"),
+  statMeta: $("statMeta"),
+  conditionTabs: $("conditionTabs"),
+  conditionNote: $("conditionNote"),
+  seedForm: $("seedForm"),
+  seedInput: $("seedInput"),
+  seedError: $("seedError"),
+  randomSeedBtn: $("randomSeedBtn"),
+  redrawBtn: $("redrawBtn"),
+  labelRoundNote: $("labelRoundNote"),
+  testGrid: $("testGrid"),
+  gotoForm: $("gotoForm"),
+  gotoInput: $("gotoInput"),
+  gotoError: $("gotoError"),
+  compareBars: $("compareBars"),
+  inspectorTitle: $("inspectorTitle"),
+  testCanvas: $("testCanvas"),
+  trainCanvas: $("trainCanvas"),
+  testCaption: $("testCaption"),
+  trainCaption: $("trainCaption"),
+  sourceCanvas: $("sourceCanvas"),
+  sourceCaption: $("sourceCaption"),
+  factList: $("factList"),
+  flipPreviewArea: $("flipPreviewArea"),
+  flipPreviewBtn: $("flipPreviewBtn"),
+  flipForecast: $("flipForecast"),
+  flipForecastText: $("flipForecastText"),
+  flipApplyBtn: $("flipApplyBtn"),
+  flipCancelBtn: $("flipCancelBtn"),
+  flipResult: $("flipResult"),
+  flipResultText: $("flipResultText"),
+  undoFlipBtn: $("undoFlipBtn"),
+  whyText: $("whyText"),
+  exportBtn: $("exportBtn"),
+  importInput: $("importInput"),
+  importResult: $("importResult"),
+};
+
+// Deterministic palette: pixel value 0..63 -> hue 155..218.
+function hslToRgb(h, s, l) {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  let r = 0, g = 0, b = 0;
+  if (h < 60) [r, g, b] = [c, x, 0];
+  else if (h < 120) [r, g, b] = [x, c, 0];
+  else if (h < 180) [r, g, b] = [0, c, x];
+  else if (h < 240) [r, g, b] = [0, x, c];
+  else if (h < 300) [r, g, b] = [x, 0, c];
+  else [r, g, b] = [c, 0, x];
+  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+}
+const PALETTE = Array.from({ length: 64 }, (_, v) => {
+  const [r, g, b] = hslToRgb(155 + v, 0.28, 0.30 + v * 0.0062);
+  return `rgb(${r},${g},${b})`;
+});
+
+const state = {
+  conditionId: "overlap80",
+  selectedTest: 0,
+  flipTrainIndex: null,
+  pendingTrainIndex: null,
+  pendingForecast: null,
+  flipOutcome: null,
+};
+let experiment = createExperiment({ pixelSeed: 1, labelRound: 0 });
+let baselineResult = null;
+let currentResult = null;
+
+function clearFlipState() {
+  state.flipTrainIndex = null;
+  state.pendingTrainIndex = null;
+  state.pendingForecast = null;
+  state.flipOutcome = null;
+}
+
+function drawCrop(canvas, pixels) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  for (let y = 0; y < 10; y++) {
+    for (let x = 0; x < 10; x++) {
+      ctx.fillStyle = PALETTE[pixels[y * 10 + x]];
+      ctx.fillRect(x, y, 1, 1);
+    }
+  }
+}
+
+function drawSourceStrip(model) {
+  const canvas = els.sourceCanvas;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.textBaseline = "alphabetic";
+
+  const drawWindow = (ox, oy, s, rect, color) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(ox + rect.x * s + 2, oy + rect.y * s + 2, rect.w * s - 4, rect.h * s - 4);
+  };
+  const drawStrip = (sourceId, ox, oy, s) => {
+    const pixels = experiment.sources[sourceId].pixels;
+    for (let y = 0; y < 10; y++) {
+      for (let x = 0; x < 20; x++) {
+        ctx.fillStyle = PALETTE[pixels[y * 20 + x]];
+        ctx.fillRect(ox + x * s, oy + y * s, s, s);
+      }
+    }
+  };
+  const hatch = (ox, oy, s, rect) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(ox + rect.x * s, oy + rect.y * s, rect.w * s, rect.h * s);
+    ctx.clip();
+    ctx.strokeStyle = "rgba(24,34,46,0.65)";
+    ctx.lineWidth = 2;
+    const x0 = ox + rect.x * s;
+    const y0 = oy + rect.y * s;
+    const x1 = x0 + rect.w * s;
+    const y1 = y0 + rect.h * s;
+    for (let d = -rect.h * s; d < rect.w * s + rect.h * s; d += 7) {
+      ctx.beginPath();
+      ctx.moveTo(x0 + d, y1);
+      ctx.lineTo(x0 + d + rect.h * s, y0);
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  if (model.sameSourceChosen) {
+    const s = 18;
+    const ox = 20;
+    const oy = 34;
+    ctx.fillStyle = "#33414f";
+    ctx.font = "bold 12px system-ui, sans-serif";
+    ctx.fillText(`SOURCE #${model.testEntry.sourceId + 1} (20 x 10)`, ox, oy - 10);
+    drawStrip(model.testEntry.sourceId, ox, oy, s);
+    drawWindow(ox, oy, s, model.testEntry.rect, "#1757a8");
+    drawWindow(ox, oy, s, model.chosenEntry.rect, "#d95f06");
+    if (model.sharedPixelsWithChosen > 0) {
+      const ix = Math.max(model.testEntry.rect.x, model.chosenEntry.rect.x);
+      const iw = Math.min(
+        model.testEntry.rect.x + model.testEntry.rect.w,
+        model.chosenEntry.rect.x + model.chosenEntry.rect.w,
+      ) - ix;
+      if (iw > 0) hatch(ox, oy, s, { x: ix, y: 0, w: iw, h: 10 });
+    }
+  } else {
+    const s = 11;
+    const ox = 90;
+    ctx.font = "bold 11px system-ui, sans-serif";
+    ctx.fillStyle = "#1757a8";
+    ctx.fillText(`TEST SOURCE #${model.testEntry.sourceId + 1}`, 8, 20);
+    ctx.fillStyle = "#d95f06";
+    ctx.fillText(`TRAIN SOURCE #${model.chosenEntry.sourceId + 1}`, 8, 132);
+    drawStrip(model.testEntry.sourceId, ox, 26, s);
+    drawWindow(ox, 26, s, model.testEntry.rect, "#1757a8");
+    drawStrip(model.chosenEntry.sourceId, ox, 138, s);
+    drawWindow(ox, 138, s, model.chosenEntry.rect, "#d95f06");
+  }
+}
+
+function factRow(label, valueHtml) {
+  return `<div class="fact"><dt>${label}</dt><dd>${valueHtml}</dd></div>`;
+}
+
+function renderInspector() {
+  if (!currentResult) return;
+  const model = buildInspectorModel(currentResult, state.selectedTest);
+  const t = model.testIndex + 1;
+  els.inspectorTitle.textContent =
+    `Tile #${t} — the model copied train #${model.chosenIndex + 1}`;
+  drawCrop(els.testCanvas, model.testEntry.pixels);
+  drawCrop(els.trainCanvas, model.chosenEntry.pixels);
+  els.testCaption.textContent = `Tile #${t} · source #${model.testEntry.sourceId + 1} · true label ${model.testLabel}`;
+  els.trainCaption.textContent =
+    `Train #${model.chosenIndex + 1} · source #${model.chosenEntry.sourceId + 1} · label ${model.chosenLabel}` +
+    (model.chosenLabelFlipped ? " (flipped by you)" : "");
+  drawSourceStrip(model);
+
+  els.sourceCaption.textContent = model.sameSourceChosen
+    ? `One source image. Blue outline = test window, orange outline = chosen training window, hatched = ${model.sharedPixelsWithChosen} shared pixels.`
+    : model.designedEntry
+      ? `The chosen training crop comes from a different source image, so they share 0 pixels. The crop designed for this tile was train #${model.designedIndex + 1} — the model did not choose it.`
+      : `The chosen training crop comes from a different source image, so they share 0 pixels. In Unseen regions every training crop comes from a new source.`;
+
+  const flipNote = model.chosenLabelFlipped
+    ? ` <span class="val-flipped">(your flip)</span>`
+    : "";
+  els.factList.innerHTML = [
+    factRow("True label (scoring only)", `${model.testLabel}`),
+    factRow("Model prediction", `${model.prediction}`),
+    factRow("Result", model.correct ? `<span class="val-ok">&#10003; Correct</span>` : `<span class="val-bad">&#10007; Wrong</span>`),
+    factRow("Nearest training crop", `Train #${model.chosenIndex + 1} (source #${model.chosenEntry.sourceId + 1})`),
+    factRow("That crop&rsquo;s label", `${model.chosenLabel}${flipNote}`),
+    factRow("Squared histogram distance", `${model.distance}`),
+    factRow("Same source as the tile?", model.sameSourceChosen ? `Yes — source #${model.testEntry.sourceId + 1}` : "No — different source"),
+    factRow("Pixels shared with chosen crop", `${model.sharedPixelsWithChosen} / 100`),
+    model.designedEntry
+      ? factRow("Designed pair for this tile", `Train #${model.designedIndex + 1} (${model.sharedPixelsWithDesigned} / 100 shared)`)
+      : factRow("Designed pair for this tile", "None — unseen control"),
+    model.designedEntry
+      ? factRow("Did the model choose the designed pair?", model.designedIsChosen ? "Yes" : "No")
+      : factRow("Did the model choose the designed pair?", "—"),
+  ].join("");
+
+  renderFlipArea(model);
+  renderWhy();
+}
+
+function renderWhy() {
+  if (!baselineResult) return;
+  const same = baselineResult.sameSourceCount;
+  const correct = baselineResult.correctCount;
+  const otherTotal = 64 - same;
+  const otherCorrect = correct - same; // same-source neighbours are always correct pre-flip
+  const expected = expectedAccuracy(same, 64);
+  els.statExpected.textContent = `${Math.round(expected * 10000) / 100}%`;
+  els.statExpectedDetail.textContent =
+    `0.5 + 0.5 × q, with q = ${same} / 64 same-source neighbours (baseline)`;
+  els.whyText.innerHTML =
+    `In the clean baseline, <strong>${same} of 64</strong> predictions retrieved a training crop from the tile&rsquo;s own source image. ` +
+    `Both crops inherit the same coin-flip label from that source, so those ${same} are correct by construction. ` +
+    `The other ${otherTotal} split <strong>${otherCorrect} / ${otherTotal}</strong> — chance. ` +
+    `Equivalently: if neighbour choice is label-blind, expected accuracy is 0.5 + 0.5&thinsp;q = <strong>${Math.round(expected * 10000) / 100}%</strong> here, against <strong>${correct} / 64</strong> measured. ` +
+    (state.flipTrainIndex !== null
+      ? `Your flip is excluded from this decomposition, since it changes copied answers, not neighbour choices.`
+      : `Flip the chosen training label above and watch which of these predictions change.`);
+}
+
+function tilesText(zeroBased) {
+  const display = affectedDisplay(zeroBased);
+  if (display.count === 0) return "No predictions";
+  return `${display.count} prediction${display.count === 1 ? "" : "s"} (tile${display.count === 1 ? "" : "s"} ${display.oneBased.join(", ")})`;
+}
+
+function renderFlipArea(model) {
+  const applied = state.flipTrainIndex !== null;
+  els.flipPreviewArea.hidden = applied;
+  els.flipResult.hidden = !applied;
+  els.flipForecast.hidden = applied || state.pendingForecast === null;
+
+  if (!applied) {
+    els.flipPreviewBtn.textContent =
+      `Forecast: flip train #${model.chosenIndex + 1} label`;
+    if (state.pendingForecast !== null) {
+      const tn = state.pendingTrainIndex + 1;
+      els.flipForecastText.innerHTML =
+        state.pendingForecast.length === 0
+          ? `<strong>Forecast:</strong> no prediction depends on train #${tn}. Applying the flip should change nothing.`
+          : `<strong>Forecast:</strong> train #${tn} is the chosen neighbour for ${tilesText(state.pendingForecast)}. Flipping its label should change exactly those predictions.`;
+    }
+  } else if (state.flipOutcome) {
+    const o = state.flipOutcome;
+    els.flipResultText.innerHTML =
+      `<strong>Applied:</strong> train #${o.trainIndex + 1} flipped. ` +
+      `Forecast said ${tilesText(o.forecast)}; the recomputation changed ${tilesText(o.actualChanged)}.` +
+      (o.matches
+        ? `<span class="match-badge">Forecast = reality &#10003;</span>`
+        : `<span class="match-badge" style="background:#b3261e">Mismatch!</span>`) +
+      `<br>Neighbour choices and distances did not move — only the copied answers did.`;
+  }
+}
+
+function highlightAffected() {
+  const affected = new Set();
+  if (state.flipOutcome) state.flipOutcome.forecast.forEach((i) => affected.add(i));
+  else if (state.pendingForecast) state.pendingForecast.forEach((i) => affected.add(i));
+  els.testGrid.querySelectorAll(".tile").forEach((tile) => {
+    tile.classList.toggle("affected", affected.has(Number(tile.dataset.index)));
+  });
+}
+
+function buildGrid(result) {
+  els.testGrid.innerHTML = "";
+  result.test.forEach((entry, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tile" + (i === state.selectedTest ? " selected" : "");
+    btn.dataset.index = String(i);
+    btn.setAttribute(
+      "aria-label",
+      `Test tile ${i + 1}: ${result.correct[i] ? "correct" : "wrong"}, prediction ${result.predictions[i]}, true label ${entry.label}. Activate to inspect.`,
+    );
+    if (i === state.selectedTest) btn.setAttribute("aria-current", "true");
+
+    const canvas = document.createElement("canvas");
+    canvas.width = 10;
+    canvas.height = 10;
+    canvas.setAttribute("aria-hidden", "true");
+    drawCrop(canvas, entry.pixels);
+
+    const badge = document.createElement("span");
+    badge.className = "badge " + (result.correct[i] ? "badge-ok" : "badge-bad");
+    badge.setAttribute("aria-hidden", "true");
+    badge.textContent = result.correct[i] ? "✓" : "✗";
+
+    const num = document.createElement("span");
+    num.className = "tile-num";
+    num.setAttribute("aria-hidden", "true");
+    num.textContent = String(i + 1);
+
+    btn.append(canvas, badge, num);
+    btn.addEventListener("click", () => selectTest(i));
+    els.testGrid.appendChild(btn);
+  });
+}
+
+function updateSelectionClasses() {
+  els.testGrid.querySelectorAll(".tile").forEach((tile) => {
+    const selected = Number(tile.dataset.index) === state.selectedTest;
+    tile.classList.toggle("selected", selected);
+    if (selected) tile.setAttribute("aria-current", "true");
+    else tile.removeAttribute("aria-current");
+  });
+  els.gotoInput.value = String(state.selectedTest + 1);
+}
+
+function buildCompareBars() {
+  els.compareBars.innerHTML = "";
+  for (const condition of CONDITIONS) {
+    const result = experiment.run(condition.id);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "compare-row";
+    btn.dataset.conditionId = condition.id;
+    btn.setAttribute("aria-pressed", String(condition.id === state.conditionId));
+
+    const samePct = (result.sameSourceCount / 64) * 100;
+    const correctPct = (result.correctCount / 64) * 100;
+    const restPct = Math.max(0, correctPct - samePct);
+    btn.innerHTML =
+      `<span class="compare-top"><span>${condition.label}</span><span>${result.correctCount} / 64 correct</span></span>` +
+      `<span class="compare-track"><span class="fill-same" style="width:${samePct}%"></span><span class="fill-correct" style="width:${restPct}%"></span></span>` +
+      `<span class="compare-detail">${result.sameSourceCount} / 64 same-source neighbours` +
+      (condition.id === "unseen" ? " · train/test sources disjoint" : ` · ${condition.overlapPercent} of 100 pixels shared`) +
+      `</span>`;
+    btn.addEventListener("click", () => setCondition(condition.id));
+    els.compareBars.appendChild(btn);
+  }
+}
+
+function renderAll() {
+  baselineResult = experiment.run(state.conditionId);
+  currentResult =
+    state.flipTrainIndex === null
+      ? baselineResult
+      : experiment.run(state.conditionId, { flipTrainIndex: state.flipTrainIndex });
+
+  // Header stats (current screen state; baseline labelled where relevant).
+  els.statAccuracy.textContent = formatPercent(currentResult.correctCount, 64);
+  els.statCorrect.textContent =
+    `${formatCount(currentResult.correctCount, 64)} correct` +
+    (state.flipTrainIndex !== null
+      ? ` after your flip (baseline ${baselineResult.correctCount} / 64)`
+      : "");
+  els.statSameSource.textContent = formatCount(currentResult.sameSourceCount, 64);
+  els.statState.textContent =
+    state.flipTrainIndex !== null
+      ? `Flip applied: train #${state.flipTrainIndex + 1}`
+      : "Clean baseline";
+  els.statMeta.textContent =
+    `Seed ${experiment.pixelSeed} · Label round ${experiment.labelRound + 1} · ${currentResult.condition.label}`;
+  els.labelRoundNote.textContent =
+    `Label round ${experiment.labelRound + 1}. Images and neighbour choices do not change — only the answers do.`;
+  els.conditionNote.textContent =
+    currentResult.condition.id === "unseen"
+      ? "Paired training crops replaced with crops from sources 129–192. The test tiles are unchanged; train and test source sets are now disjoint."
+      : `Training crops shifted by ${currentResult.condition.offset} px, sharing ${currentResult.condition.overlapPercent} of 100 test pixels. Same test tiles in every condition.`;
+
+  els.conditionTabs.querySelectorAll("button").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.conditionId === state.conditionId));
+  });
+
+  buildGrid(currentResult);
+  updateSelectionClasses();
+  buildCompareBars();
+  highlightAffected();
+  renderInspector();
+}
+
+function selectTest(index, { focus = false } = {}) {
+  if (!Number.isInteger(index) || index < 0 || index > 63) return;
+  state.selectedTest = index;
+  // A pending forecast was made for the previously selected tile's chosen
+  // row; applying a flip is still possible from the new inspector view.
+  state.pendingForecast = null;
+  state.pendingTrainIndex = null;
+  updateSelectionClasses();
+  renderInspector();
+  highlightAffected();
+  if (focus) {
+    const tile = els.testGrid.querySelector(`.tile[data-index="${index}"]`);
+    if (tile) tile.focus();
+  }
+}
+
+function setCondition(conditionId) {
+  if (conditionId === state.conditionId && state.flipTrainIndex === null) {
+    renderAll();
+    return;
+  }
+  state.conditionId = conditionId;
+  clearFlipState(); // interventions never carry across conditions
+  renderAll();
+}
+
+function applySeedValue(value) {
+  experiment = createExperiment({ pixelSeed: value, labelRound: 0 });
+  clearFlipState();
+  els.seedInput.value = String(value);
+  els.seedError.hidden = true;
+  els.seedInput.removeAttribute("aria-invalid");
+  renderAll();
+}
+
+// ---- Condition tabs -------------------------------------------------------
+for (const condition of CONDITIONS) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.dataset.conditionId = condition.id;
+  btn.textContent = condition.label;
+  btn.setAttribute("aria-pressed", String(condition.id === state.conditionId));
+  btn.addEventListener("click", () => setCondition(condition.id));
+  els.conditionTabs.appendChild(btn);
+}
+
+// ---- Seed controls --------------------------------------------------------
+els.seedForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const checked = validateSeedInput(els.seedInput.value);
+  if (!checked.ok) {
+    els.seedError.textContent = checked.message;
+    els.seedError.hidden = false;
+    els.seedInput.setAttribute("aria-invalid", "true");
+    return;
+  }
+  applySeedValue(checked.value);
+});
+
+els.randomSeedBtn.addEventListener("click", () => {
+  const value = new Uint32Array(1);
+  crypto.getRandomValues(value);
+  els.seedInput.value = String(value[0]);
+  applySeedValue(value[0]);
+});
+
+els.redrawBtn.addEventListener("click", () => {
+  if (experiment.labelRound >= 100000) {
+    els.seedError.textContent = "Label round limit reached for this seed. Apply a new pixel seed to continue.";
+    els.seedError.hidden = false;
+    return;
+  }
+  experiment = experiment.withLabelRound(experiment.labelRound + 1);
+  clearFlipState();
+  renderAll();
+});
+
+// ---- Grid keyboard navigation ---------------------------------------------
+els.testGrid.addEventListener("keydown", (event) => {
+  const tile = event.target.closest(".tile");
+  if (!tile) return;
+  const current = Number(tile.dataset.index);
+  let next = null;
+  switch (event.key) {
+    case "ArrowRight": next = (current + 1) % 64; break;
+    case "ArrowLeft": next = (current + 63) % 64; break;
+    case "ArrowDown": next = Math.min(63, current + 8); break;
+    case "ArrowUp": next = Math.max(0, current - 8); break;
+    case "Home": next = 0; break;
+    case "End": next = 63; break;
+    default: return;
+  }
+  event.preventDefault();
+  selectTest(next, { focus: true });
+});
+
+els.gotoForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const trimmed = els.gotoInput.value.trim();
+  const value = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+  if (!Number.isInteger(value) || value < 1 || value > 64) {
+    els.gotoError.textContent = "Enter a tile number from 1 to 64.";
+    els.gotoError.hidden = false;
+    els.gotoInput.setAttribute("aria-invalid", "true");
+    return;
+  }
+  els.gotoError.hidden = true;
+  els.gotoInput.removeAttribute("aria-invalid");
+  selectTest(value - 1, { focus: true });
+});
+
+// ---- Flip flow --------------------------------------------------------------
+els.flipPreviewBtn.addEventListener("click", () => {
+  if (!currentResult || state.flipTrainIndex !== null) return;
+  const model = buildInspectorModel(currentResult, state.selectedTest);
+  state.pendingTrainIndex = model.chosenIndex;
+  state.pendingForecast = experiment.forecastAffected(currentResult, model.chosenIndex);
+  renderInspector();
+  highlightAffected();
+});
+
+els.flipCancelBtn.addEventListener("click", () => {
+  state.pendingForecast = null;
+  state.pendingTrainIndex = null;
+  renderInspector();
+  highlightAffected();
+});
+
+els.flipApplyBtn.addEventListener("click", () => {
+  if (state.pendingTrainIndex === null) return;
+  const trial = experiment.flipTrial(state.conditionId, state.pendingTrainIndex);
+  state.flipTrainIndex = trial.trainIndex;
+  state.flipOutcome = trial;
+  state.pendingForecast = null;
+  state.pendingTrainIndex = null;
+  currentResult = trial.after;
+  renderAll();
+});
+
+els.undoFlipBtn.addEventListener("click", () => {
+  clearFlipState();
+  renderAll();
+});
+
+// ---- Export / verify ---------------------------------------------------------
+els.exportBtn.addEventListener("click", () => {
+  if (!currentResult) return;
+  const evidence = buildEvidence(experiment, currentResult, {
+    forecast: state.flipOutcome ? state.flipOutcome.forecast : null,
+    actualChanged: state.flipOutcome ? state.flipOutcome.actualChanged : null,
+  });
+  const text = JSON.stringify(evidence, null, 2);
+  const blob = new Blob([text], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download =
+    `pixel-alibi-seed${evidence.pixelSeed}-round${evidence.labelRound + 1}-${evidence.conditionId}` +
+    (evidence.flippedTrainIndex !== null ? `-flip${evidence.flippedTrainIndex + 1}` : "") +
+    ".json";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+});
+
+els.importInput.addEventListener("change", async () => {
+  const file = els.importInput.files && els.importInput.files[0];
+  els.importInput.value = "";
+  if (!file) return;
+
+  const showFailure = (message) => {
+    els.importResult.innerHTML = `<span class="fail">Verification failed.</span> ${message} The experiment on screen is unchanged.`;
+  };
+
+  if (file.size > DEFAULT_MAX_BYTES) {
+    showFailure(`Field "file": the file is ${file.size.toLocaleString("en-US")} bytes, exceeding the ${DEFAULT_MAX_BYTES.toLocaleString("en-US")}-byte limit.`);
+    return;
+  }
+
+  let evidence;
+  try {
+    evidence = parseEvidenceText(await file.text());
+  } catch (err) {
+    showFailure(`Field "${err.field ?? "file"}": ${err.message}`);
+    return;
+  }
+
+  const outcome = replayEvidence(evidence);
+  if (!outcome.ok) {
+    const where = outcome.index !== undefined ? ` at index ${outcome.index}` : "";
+    const detail =
+      outcome.message ??
+      `stored ${JSON.stringify(outcome.stored)} != recomputed ${JSON.stringify(outcome.recomputed)}`;
+    showFailure(`Field "${outcome.field}"${where}: ${detail}.`);
+    return;
+  }
+
+  els.importResult.innerHTML =
+    `<span class="pass">Verification passed.</span> This file replays exactly: seed ${outcome.summary.pixelSeed}, ` +
+    `label round ${outcome.summary.labelRound + 1}, ${outcome.summary.correctCount} / 64 correct.`;
+  const loadBtn = document.createElement("button");
+  loadBtn.type = "button";
+  loadBtn.className = "btn";
+  loadBtn.textContent = "Load this verified experiment";
+  loadBtn.addEventListener("click", () => {
+    experiment = createExperiment({ pixelSeed: evidence.pixelSeed, labelRound: evidence.labelRound });
+    state.conditionId = evidence.conditionId;
+    state.selectedTest = 0;
+    clearFlipState();
+    if (evidence.flippedTrainIndex !== null) {
+      const trial = experiment.flipTrial(evidence.conditionId, evidence.flippedTrainIndex);
+      state.flipTrainIndex = trial.trainIndex;
+      state.flipOutcome = trial;
+    }
+    els.seedInput.value = String(evidence.pixelSeed);
+    renderAll();
+    els.importResult.innerHTML =
+      `<span class="pass">Loaded.</span> Showing seed ${evidence.pixelSeed}, label round ${evidence.labelRound + 1}` +
+      (evidence.flippedTrainIndex !== null ? `, with train #${evidence.flippedTrainIndex + 1} flipped.` : ".");
+  });
+  els.importResult.appendChild(document.createTextNode(" "));
+  els.importResult.appendChild(loadBtn);
+});
+
+renderAll();
