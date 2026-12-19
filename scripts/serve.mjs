@@ -1,0 +1,52 @@
+// Zero-dependency static server for local preview and the clean-clone check.
+// Usage: node scripts/serve.mjs   (PORT env var overrides the default 4173)
+import { createServer } from "node:http";
+import { readFile, stat } from "node:fs/promises";
+import { dirname, resolve, extname, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const PORT = Number(process.env.PORT || 4173);
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+};
+
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, "http://localhost");
+    let pathname = decodeURIComponent(url.pathname);
+    if (pathname === "/") pathname = "/index.html";
+    const filePath = resolve(ROOT, "." + pathname.split("/").join(sep));
+    if (filePath !== ROOT && !filePath.startsWith(ROOT + sep)) {
+      res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end("Forbidden");
+    }
+    const info = await stat(filePath).catch(() => null);
+    if (!info || !info.isFile()) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end("Not found");
+    }
+    const body = await readFile(filePath);
+    res.writeHead(200, {
+      "Content-Type": MIME[extname(filePath).toLowerCase()] || "application/octet-stream",
+      "Cache-Control": "no-store",
+    });
+    return res.end(body);
+  } catch (err) {
+    res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+    return res.end(`Server error: ${err.message}`);
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`Pixel Alibi running at http://localhost:${PORT}/`);
+});

@@ -1,0 +1,15 @@
+{
+  "name": "pixel-alibi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interactive experiment: how overlapping image crops can make a classifier appear to predict random labels.",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "serve": "node scripts/serve.mjs",
+    "test": "node --test",
+    "replay": "node scripts/replay.mjs"
+  }
+}
