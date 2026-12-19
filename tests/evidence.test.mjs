@@ -122,3 +122,71 @@ test("round trip through JSON text preserves replay", () => {
   const reparsed = parseEvidenceText(JSON.stringify(ev));
   assert.equal(replayEvidence(reparsed).ok, true);
 });
+
+test("schema rejects unknown top-level and nested fields by name", () => {
+  const top = clone(sampleEvidence());
+  top.extraNote = "hi";
+  assert.throws(
+    () => validateEvidence(top),
+    (err) => err instanceof EvidenceError && err.field === "extraNote",
+  );
+
+  const nested = clone(sampleEvidence());
+  nested.train[3].pixels = [1, 2, 3];
+  assert.throws(
+    () => validateEvidence(nested),
+    (err) => err instanceof EvidenceError && err.field === "train[3].pixels",
+  );
+
+  const rectKey = clone(sampleEvidence());
+  rectKey.test[1].rect.rotation = 90;
+  assert.throws(
+    () => validateEvidence(rectKey),
+    (err) => err instanceof EvidenceError && err.field === "test[1].rect.rotation",
+  );
+});
+
+test("forecast and actualChanged must be paired and belong to a flipped run", () => {
+  const oneSided = clone(sampleEvidence({ flip: true }));
+  oneSided.actualChanged = null;
+  assert.throws(
+    () => validateEvidence(oneSided),
+    (err) => err instanceof EvidenceError && err.field === "forecast",
+  );
+
+  const missing = clone(sampleEvidence());
+  delete missing.forecast;
+  assert.throws(
+    () => validateEvidence(missing),
+    (err) => err instanceof EvidenceError && err.field === "forecast",
+  );
+
+  const noFlip = clone(sampleEvidence());
+  noFlip.forecast = [];
+  noFlip.actualChanged = [];
+  assert.throws(
+    () => validateEvidence(noFlip),
+    (err) => err instanceof EvidenceError && err.field === "forecast",
+  );
+
+  // A flipped run whose row is chosen by no prediction is legitimate:
+  // empty arrays match a recomputation that changes nothing.
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const baseline = exp.run("overlap40");
+  const unused = baseline.train.find((_, i) => !baseline.neighbours.includes(i)).index;
+  const trial = exp.flipTrial("overlap40", unused);
+  assert.deepEqual([...trial.forecast], []);
+  assert.deepEqual([...trial.actualChanged], []);
+  const ev = buildEvidence(exp, trial.after, { forecast: trial.forecast, actualChanged: trial.actualChanged });
+  const outcome = replayEvidence(ev);
+  assert.equal(outcome.ok, true, JSON.stringify(outcome));
+  assert.equal(outcome.summary.flippedTrainIndex, unused);
+});
+
+test("a tampered labelSeed is reported by its own field", () => {
+  const ev = clone(sampleEvidence());
+  ev.labelSeed = (ev.labelSeed + 1) >>> 0;
+  const outcome = replayEvidence(ev);
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.field, "labelSeed");
+});

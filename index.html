@@ -118,9 +118,18 @@
 
       <div class="flip-box" id="flipBox">
         <h3>Flip one training label</h3>
-        <p id="flipIntro">Forecast first: the model will tell you exactly which predictions depend on the chosen training row. Applying the flip then recomputes everything from scratch &mdash; the forecast is never copied into the result.</p>
+        <p id="flipIntro">Forecast first: the model will tell you exactly which predictions depend on the training row you pick &mdash; the row chosen for this tile, any row from 1 to 128, or an unused row (forecast: no predictions). Applying the flip then recomputes everything from scratch &mdash; the forecast is never copied into the result.</p>
         <div id="flipPreviewArea">
-          <button type="button" class="btn btn-primary" id="flipPreviewBtn">Forecast the flip</button>
+          <div class="btn-row">
+            <button type="button" class="btn btn-primary" id="flipPreviewBtn">Forecast the flip</button>
+            <button type="button" class="btn" id="flipUnusedBtn">Forecast an unused row</button>
+          </div>
+          <form id="flipRowForm" class="row-flip-form" novalidate>
+            <label for="flipRowInput">Or any training row (1&ndash;128)</label>
+            <input id="flipRowInput" type="text" inputmode="numeric" value="1" autocomplete="off" aria-describedby="flipRowError">
+            <button type="submit" class="btn btn-small">Forecast this row</button>
+          </form>
+          <p class="error" id="flipRowError" role="alert" hidden></p>
         </div>
         <div id="flipForecast" aria-live="polite" hidden>
           <p id="flipForecastText"></p>
@@ -161,14 +170,14 @@
       <p>Precomputed with <code>node scripts/run100.mjs</code> using seeds 1&ndash;100. These are <em>not</em> the
       numbers above: the panels on this page always show the single experiment currently on screen.</p>
       <table>
-        <thead><tr><th>Condition</th><th>Correct / 6,400</th><th>Accuracy</th><th>Same-source neighbours / 6,400</th></tr></thead>
+        <thead><tr><th>Condition</th><th>Correct / 6,400</th><th>Accuracy</th><th>Same-source neighbours / 6,400</th><th>Per-seed correct range (/64)</th></tr></thead>
         <tbody>
-          <tr><td>80% overlap</td><td>6,400</td><td>100%</td><td>6,400</td></tr>
-          <tr><td>60% overlap</td><td>6,375</td><td>99.61%</td><td>6,345</td></tr>
-          <tr><td>40% overlap</td><td>5,176</td><td>80.88%</td><td>4,000</td></tr>
-          <tr><td>20% overlap</td><td>3,538</td><td>55.28%</td><td>743</td></tr>
-          <tr><td>Same source, 0% overlap</td><td>3,216</td><td>50.25%</td><td>49</td></tr>
-          <tr><td>Unseen regions</td><td>3,158</td><td>49.34%</td><td>0</td></tr>
+          <tr><td>80% overlap</td><td>6,400</td><td>100%</td><td>6,400</td><td>64&ndash;64</td></tr>
+          <tr><td>60% overlap</td><td>6,375</td><td>99.61%</td><td>6,345</td><td>62&ndash;64</td></tr>
+          <tr><td>40% overlap</td><td>5,176</td><td>80.88%</td><td>4,000</td><td>41&ndash;60</td></tr>
+          <tr><td>20% overlap</td><td>3,538</td><td>55.28%</td><td>743</td><td>26&ndash;45</td></tr>
+          <tr><td>Same source, 0% overlap</td><td>3,216</td><td>50.25%</td><td>49</td><td>21&ndash;42</td></tr>
+          <tr><td>Unseen regions</td><td>3,158</td><td>49.34%</td><td>0</td><td>21&ndash;41</td></tr>
         </tbody>
       </table>
       <p class="panel-sub">At 40% overlap, 4,000 of 6,400 predictions retrieved their own source and were all correct;

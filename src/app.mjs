@@ -7,10 +7,14 @@ import { buildEvidence, parseEvidenceText, replayEvidence, DEFAULT_MAX_BYTES } f
 import {
   affectedDisplay,
   buildInspectorModel,
+  buildQuery,
   expectedAccuracy,
   formatCount,
   formatPercent,
+  parseQuery,
+  pickUnusedTrainRow,
   validateSeedInput,
+  validateTrainRowInput,
 } from "./ui.mjs";
 
 const $ = (id) => document.getElementById(id);
@@ -45,6 +49,10 @@ const els = {
   factList: $("factList"),
   flipPreviewArea: $("flipPreviewArea"),
   flipPreviewBtn: $("flipPreviewBtn"),
+  flipUnusedBtn: $("flipUnusedBtn"),
+  flipRowForm: $("flipRowForm"),
+  flipRowInput: $("flipRowInput"),
+  flipRowError: $("flipRowError"),
   flipForecast: $("flipForecast"),
   flipForecastText: $("flipForecastText"),
   flipApplyBtn: $("flipApplyBtn"),
@@ -89,11 +97,23 @@ let experiment = createExperiment({ pixelSeed: 1, labelRound: 0 });
 let baselineResult = null;
 let currentResult = null;
 
+function clearRowError() {
+  els.flipRowError.hidden = true;
+  els.flipRowError.textContent = "";
+  els.flipRowInput.removeAttribute("aria-invalid");
+}
+
+function resetFlipRowForm() {
+  els.flipRowInput.value = "1";
+  clearRowError();
+}
+
 function clearFlipState() {
   state.flipTrainIndex = null;
   state.pendingTrainIndex = null;
   state.pendingForecast = null;
   state.flipOutcome = null;
+  resetFlipRowForm();
 }
 
 function drawCrop(canvas, pixels) {
@@ -252,7 +272,7 @@ function renderWhy() {
 
 function tilesText(zeroBased) {
   const display = affectedDisplay(zeroBased);
-  if (display.count === 0) return "No predictions";
+  if (display.count === 0) return "no predictions";
   return `${display.count} prediction${display.count === 1 ? "" : "s"} (tile${display.count === 1 ? "" : "s"} ${display.oneBased.join(", ")})`;
 }
 
@@ -399,6 +419,7 @@ function renderAll() {
   buildCompareBars();
   highlightAffected();
   renderInspector();
+  syncUrl();
 }
 
 function selectTest(index, { focus = false } = {}) {
@@ -411,6 +432,7 @@ function selectTest(index, { focus = false } = {}) {
   updateSelectionClasses();
   renderInspector();
   highlightAffected();
+  syncUrl();
   if (focus) {
     const tile = els.testGrid.querySelector(`.tile[data-index="${index}"]`);
     if (tile) tile.focus();
@@ -436,6 +458,63 @@ function applySeedValue(value) {
   renderAll();
 }
 
+// Load a complete, already validated experiment state (initial URL or a
+// verified evidence file). Condition and selected tile are kept/as given.
+function loadExperiment({
+  pixelSeed = 1,
+  labelRound = 0,
+  conditionId = "overlap80",
+  selectedTest = 0,
+  flipTrainIndex = null,
+} = {}) {
+  experiment = createExperiment({ pixelSeed, labelRound });
+  state.conditionId = conditionId;
+  state.selectedTest = selectedTest;
+  clearFlipState();
+  if (flipTrainIndex !== null) {
+    const trial = experiment.flipTrial(conditionId, flipTrainIndex);
+    state.flipTrainIndex = trial.trainIndex;
+    state.flipOutcome = trial;
+  }
+  els.seedInput.value = String(experiment.pixelSeed);
+  els.seedError.hidden = true;
+  els.seedInput.removeAttribute("aria-invalid");
+}
+
+// Keep the address bar shareable: seed, round, condition, selected tile and
+// applied flip are mirrored into the query string with history.replaceState
+// (no new history entries). Defaults are omitted, so the clean URL stays bare.
+function syncUrl() {
+  if (typeof window === "undefined" || !window.history || !window.location) return;
+  const query = buildQuery({
+    pixelSeed: experiment.pixelSeed,
+    labelRound: experiment.labelRound,
+    conditionId: state.conditionId,
+    selectedTest: state.selectedTest,
+    flipTrainIndex: state.flipTrainIndex,
+  });
+  const { pathname, search, hash } = window.location;
+  const next = `${pathname}${query}${hash}`;
+  if (next === `${pathname}${search}${hash}`) return;
+  try {
+    window.history.replaceState(null, "", next);
+  } catch {
+    // Some hosts (file://, sandboxed frames) refuse history updates; the
+    // experiment still works, only the address bar is not updated.
+  }
+}
+
+function setPendingForecast(trainIndex) {
+  if (!currentResult || state.flipTrainIndex !== null) return;
+  if (!Number.isInteger(trainIndex) || trainIndex < 0 || trainIndex >= currentResult.train.length) return;
+  state.pendingTrainIndex = trainIndex;
+  state.pendingForecast = experiment.forecastAffected(currentResult, trainIndex);
+  els.flipRowInput.value = String(trainIndex + 1);
+  clearRowError();
+  renderInspector();
+  highlightAffected();
+}
+
 // ---- Condition tabs -------------------------------------------------------
 for (const condition of CONDITIONS) {
   const btn = document.createElement("button");
@@ -448,13 +527,34 @@ for (const condition of CONDITIONS) {
 }
 
 // ---- Seed controls --------------------------------------------------------
+function showSeedError(message) {
+  els.seedError.textContent = message;
+  els.seedError.hidden = false;
+  els.seedInput.setAttribute("aria-invalid", "true");
+}
+
 els.seedForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const checked = validateSeedInput(els.seedInput.value);
   if (!checked.ok) {
-    els.seedError.textContent = checked.message;
-    els.seedError.hidden = false;
-    els.seedInput.setAttribute("aria-invalid", "true");
+    showSeedError(checked.message);
+    return;
+  }
+  applySeedValue(checked.value);
+});
+
+// Leaving the field with a valid new seed applies it right away, so a later
+// click on "Redraw all labels" can never silently act on the previous seed.
+els.seedInput.addEventListener("change", () => {
+  const checked = validateSeedInput(els.seedInput.value);
+  if (!checked.ok) {
+    showSeedError(checked.message);
+    return;
+  }
+  if (checked.value === experiment.pixelSeed) {
+    els.seedInput.value = String(checked.value);
+    els.seedError.hidden = true;
+    els.seedInput.removeAttribute("aria-invalid");
     return;
   }
   applySeedValue(checked.value);
@@ -469,8 +569,7 @@ els.randomSeedBtn.addEventListener("click", () => {
 
 els.redrawBtn.addEventListener("click", () => {
   if (experiment.labelRound >= 100000) {
-    els.seedError.textContent = "Label round limit reached for this seed. Apply a new pixel seed to continue.";
-    els.seedError.hidden = false;
+    showSeedError("Label round limit reached for this seed. Apply a new pixel seed to continue.");
     return;
   }
   experiment = experiment.withLabelRound(experiment.labelRound + 1);
@@ -516,15 +615,34 @@ els.gotoForm.addEventListener("submit", (event) => {
 els.flipPreviewBtn.addEventListener("click", () => {
   if (!currentResult || state.flipTrainIndex !== null) return;
   const model = buildInspectorModel(currentResult, state.selectedTest);
-  state.pendingTrainIndex = model.chosenIndex;
-  state.pendingForecast = experiment.forecastAffected(currentResult, model.chosenIndex);
-  renderInspector();
-  highlightAffected();
+  setPendingForecast(model.chosenIndex);
 });
+
+els.flipUnusedBtn.addEventListener("click", () => {
+  if (!currentResult || state.flipTrainIndex !== null) return;
+  const unused = pickUnusedTrainRow(currentResult);
+  if (unused !== null) setPendingForecast(unused);
+});
+
+els.flipRowForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!currentResult || state.flipTrainIndex !== null) return;
+  const checked = validateTrainRowInput(els.flipRowInput.value);
+  if (!checked.ok) {
+    els.flipRowError.textContent = checked.message;
+    els.flipRowError.hidden = false;
+    els.flipRowInput.setAttribute("aria-invalid", "true");
+    return;
+  }
+  setPendingForecast(checked.index);
+});
+
+els.flipRowInput.addEventListener("input", clearRowError);
 
 els.flipCancelBtn.addEventListener("click", () => {
   state.pendingForecast = null;
   state.pendingTrainIndex = null;
+  clearRowError();
   renderInspector();
   highlightAffected();
 });
@@ -538,11 +656,14 @@ els.flipApplyBtn.addEventListener("click", () => {
   state.pendingTrainIndex = null;
   currentResult = trial.after;
   renderAll();
+  // The preview buttons are hidden now; move focus to the active follow-up action.
+  els.undoFlipBtn.focus();
 });
 
 els.undoFlipBtn.addEventListener("click", () => {
   clearFlipState();
   renderAll();
+  els.flipPreviewBtn.focus();
 });
 
 // ---- Export / verify ---------------------------------------------------------
@@ -564,7 +685,8 @@ els.exportBtn.addEventListener("click", () => {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  URL.revokeObjectURL(url);
+  // Revoking synchronously can cancel the download in some browsers.
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
 els.importInput.addEventListener("change", async () => {
@@ -607,16 +729,13 @@ els.importInput.addEventListener("change", async () => {
   loadBtn.className = "btn";
   loadBtn.textContent = "Load this verified experiment";
   loadBtn.addEventListener("click", () => {
-    experiment = createExperiment({ pixelSeed: evidence.pixelSeed, labelRound: evidence.labelRound });
-    state.conditionId = evidence.conditionId;
-    state.selectedTest = 0;
-    clearFlipState();
-    if (evidence.flippedTrainIndex !== null) {
-      const trial = experiment.flipTrial(evidence.conditionId, evidence.flippedTrainIndex);
-      state.flipTrainIndex = trial.trainIndex;
-      state.flipOutcome = trial;
-    }
-    els.seedInput.value = String(evidence.pixelSeed);
+    loadExperiment({
+      pixelSeed: evidence.pixelSeed,
+      labelRound: evidence.labelRound,
+      conditionId: evidence.conditionId,
+      selectedTest: 0,
+      flipTrainIndex: evidence.flippedTrainIndex,
+    });
     renderAll();
     els.importResult.innerHTML =
       `<span class="pass">Loaded.</span> Showing seed ${evidence.pixelSeed}, label round ${evidence.labelRound + 1}` +
@@ -626,4 +745,13 @@ els.importInput.addEventListener("change", async () => {
   els.importResult.appendChild(loadBtn);
 });
 
+// Open the experiment described by the URL (if any) instead of always seed 1.
+const initial = parseQuery(window.location.search);
+loadExperiment({
+  pixelSeed: initial.seed ?? 1,
+  labelRound: initial.labelRound ?? 0,
+  conditionId: initial.conditionId ?? "overlap80",
+  selectedTest: initial.test ?? 0,
+  flipTrainIndex: initial.flipTrainIndex ?? null,
+});
 renderAll();

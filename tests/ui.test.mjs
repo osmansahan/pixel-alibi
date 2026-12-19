@@ -4,10 +4,14 @@ import { createExperiment } from "../src/experiment.mjs";
 import {
   affectedDisplay,
   buildInspectorModel,
+  buildQuery,
   expectedAccuracy,
   formatCount,
   formatPercent,
+  parseQuery,
+  pickUnusedTrainRow,
   validateSeedInput,
+  validateTrainRowInput,
 } from "../src/ui.mjs";
 
 test("seed input validation covers empty, negative, fractional and overflowing text", () => {
@@ -79,4 +83,64 @@ test("affected display converts to 1-based tile numbers", () => {
   assert.deepEqual([...display.oneBased], [1, 28, 58]);
   assert.equal(display.count, 3);
   assert.equal(affectedDisplay([]).count, 0);
+});
+
+test("training-row input validation maps 1..128 onto 0-based indices", () => {
+  assert.deepEqual(validateTrainRowInput("1"), { ok: true, value: 1, index: 0 });
+  assert.deepEqual(validateTrainRowInput(" 128 "), { ok: true, value: 128, index: 127 });
+  assert.equal(validateTrainRowInput("").ok, false);
+  assert.equal(validateTrainRowInput("0").ok, false);
+  assert.equal(validateTrainRowInput("129").ok, false);
+  assert.equal(validateTrainRowInput("-4").ok, false);
+  assert.equal(validateTrainRowInput("3.5").ok, false);
+  assert.equal(validateTrainRowInput("row 3").ok, false);
+  assert.equal(validateTrainRowInput("0").field, "trainRow");
+});
+
+test("pickUnusedTrainRow returns a row that no prediction chose", () => {
+  for (const [conditionId, seed] of [["overlap80", 1], ["overlap40", 42], ["unseen", 7]]) {
+    const exp = createExperiment({ pixelSeed: seed, labelRound: 0 });
+    const result = exp.run(conditionId);
+    const index = pickUnusedTrainRow(result);
+    assert.ok(Number.isInteger(index), `${conditionId}: an unused row must exist`);
+    assert.ok(!result.neighbours.includes(index), `${conditionId}: row ${index} must be unused`);
+    const trial = exp.flipTrial(conditionId, index);
+    assert.deepEqual([...trial.forecast], []);
+    assert.deepEqual([...trial.actualChanged], []);
+    assert.ok(trial.matches);
+  }
+  assert.equal(pickUnusedTrainRow({ neighbours: [0, 1], train: [null, null] }), null);
+});
+
+test("parseQuery keeps valid parameters and silently ignores bad ones", () => {
+  assert.deepEqual({ ...parseQuery("?seed=42&condition=overlap40&test=7&flip=65&round=3") }, {
+    seed: 42,
+    conditionId: "overlap40",
+    test: 6,
+    flipTrainIndex: 64,
+    labelRound: 2,
+  });
+  assert.deepEqual({ ...parseQuery("") }, {});
+  assert.deepEqual({ ...parseQuery("?seed=-1&condition=nope&test=65&flip=129&round=0") }, {});
+  assert.deepEqual({ ...parseQuery("?seed=abc&test=1.5&round=999999") }, {});
+  assert.deepEqual({ ...parseQuery("?seed=0&round=100001&test=64&flip=128") }, {
+    seed: 0,
+    labelRound: 100000,
+    test: 63,
+    flipTrainIndex: 127,
+  });
+});
+
+test("buildQuery omits defaults and round-trips through parseQuery", () => {
+  assert.equal(buildQuery({}), "");
+  assert.equal(buildQuery({ pixelSeed: 1, labelRound: 0, conditionId: "overlap80", selectedTest: 0 }), "");
+  const query = buildQuery({ pixelSeed: 42, labelRound: 2, conditionId: "unseen", selectedTest: 6, flipTrainIndex: 64 });
+  assert.equal(query, "?seed=42&round=3&condition=unseen&test=7&flip=65");
+  assert.deepEqual({ ...parseQuery(query) }, {
+    seed: 42,
+    labelRound: 2,
+    conditionId: "unseen",
+    test: 6,
+    flipTrainIndex: 64,
+  });
 });

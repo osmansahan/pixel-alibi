@@ -14,6 +14,29 @@ export const EVIDENCE_SCHEMA_VERSION = 1;
 export const GENERATOR_VERSION = "1.0.0";
 export const DEFAULT_MAX_BYTES = 2000000;
 
+// Exact key sets accepted by the schema. Anything else is rejected by name.
+const TOP_LEVEL_KEYS = Object.freeze([
+  "schemaVersion",
+  "generatorVersion",
+  "pixelSeed",
+  "labelRound",
+  "labelSeed",
+  "conditionId",
+  "flippedTrainIndex",
+  "train",
+  "test",
+  "neighbours",
+  "distances",
+  "predictions",
+  "correctCount",
+  "sameSourceCount",
+  "forecast",
+  "actualChanged",
+  "fingerprint",
+]);
+const ENTRY_KEYS = Object.freeze(["index", "sourceId", "rect", "label"]);
+const RECT_KEYS = Object.freeze(["x", "y", "w", "h"]);
+
 export class EvidenceError extends Error {
   constructor(field, message) {
     super(message);
@@ -86,17 +109,31 @@ function checkInt(value, field, min, max) {
   }
 }
 
+function rejectUnknownKeys(obj, allowed, prefix) {
+  for (const key of Object.keys(obj)) {
+    if (!allowed.includes(key)) {
+      const field = prefix ? `${prefix}.${key}` : key;
+      fail(field, `unexpected field "${field}"`);
+    }
+  }
+}
+
 function checkEntryArray(value, field, expectedLength) {
   if (!Array.isArray(value) || value.length !== expectedLength) {
     fail(field, `${field} must be an array of ${expectedLength} entries`);
   }
   value.forEach((e, i) => {
-    if (e == null || typeof e !== "object") fail(`${field}[${i}]`, `${field}[${i}] must be an object`);
-    checkInt(e.index, `${field}[${i}].index`, 0, expectedLength - 1);
-    checkInt(e.sourceId, `${field}[${i}].sourceId`, 0, 191);
-    checkInt(e.label, `${field}[${i}].label`, 0, 1);
-    if (e.rect == null || typeof e.rect !== "object") fail(`${field}[${i}].rect`, `${field}[${i}].rect must be an object`);
-    for (const k of ["x", "y", "w", "h"]) checkInt(e.rect[k], `${field}[${i}].rect.${k}`, 0, 20);
+    const at = `${field}[${i}]`;
+    if (e == null || typeof e !== "object" || Array.isArray(e)) fail(at, `${at} must be an object`);
+    checkInt(e.index, `${at}.index`, 0, expectedLength - 1);
+    checkInt(e.sourceId, `${at}.sourceId`, 0, 191);
+    checkInt(e.label, `${at}.label`, 0, 1);
+    if (e.rect == null || typeof e.rect !== "object" || Array.isArray(e.rect)) {
+      fail(`${at}.rect`, `${at}.rect must be an object`);
+    }
+    rejectUnknownKeys(e, ENTRY_KEYS, at);
+    rejectUnknownKeys(e.rect, RECT_KEYS, `${at}.rect`);
+    for (const k of RECT_KEYS) checkInt(e.rect[k], `${at}.rect.${k}`, 0, 20);
   });
 }
 
@@ -112,6 +149,7 @@ export function validateEvidence(ev) {
   if (ev == null || typeof ev !== "object" || Array.isArray(ev)) {
     fail("evidence", "evidence must be a JSON object");
   }
+  rejectUnknownKeys(ev, TOP_LEVEL_KEYS, "");
   if (ev.schemaVersion !== EVIDENCE_SCHEMA_VERSION) {
     fail("schemaVersion", `unsupported schemaVersion: ${JSON.stringify(ev.schemaVersion)} (expected ${EVIDENCE_SCHEMA_VERSION})`);
   }
@@ -138,11 +176,21 @@ export function validateEvidence(ev) {
     fail("fingerprint", "fingerprint must be a non-empty string");
   }
   for (const field of ["forecast", "actualChanged"]) {
-    const v = ev[field];
-    if (v !== null && v !== undefined) {
-      if (!Array.isArray(v)) fail(field, `${field} must be an array or null`);
-      v.forEach((n, i) => checkInt(n, `${field}[${i}]`, 0, TEST_COUNT - 1));
+    if (!Object.prototype.hasOwnProperty.call(ev, field)) {
+      fail(field, `${field} must be present (an array of test indices or null)`);
     }
+    const v = ev[field];
+    if (v === null) continue;
+    if (!Array.isArray(v)) fail(field, `${field} must be an array or null`);
+    v.forEach((n, i) => checkInt(n, `${field}[${i}]`, 0, TEST_COUNT - 1));
+  }
+  const hasForecast = ev.forecast !== null;
+  const hasActual = ev.actualChanged !== null;
+  if (hasForecast !== hasActual) {
+    fail("forecast", "forecast and actualChanged must both be arrays or both be null");
+  }
+  if ((hasForecast || hasActual) && ev.flippedTrainIndex === null) {
+    fail("forecast", "forecast/actualChanged present but no label was flipped");
   }
   return ev;
 }
@@ -203,6 +251,11 @@ export function replayEvidence(ev) {
 
   // Recompute first so a tampered prediction or count is reported by its
   // own field and example index; the fingerprint catches anything else.
+  const expectedLabelSeed = labelSeedFor(ev.pixelSeed, ev.labelRound);
+  if (ev.labelSeed !== expectedLabelSeed) {
+    return { ok: false, field: "labelSeed", stored: ev.labelSeed, recomputed: expectedLabelSeed };
+  }
+
   const experiment = createExperiment({ pixelSeed: ev.pixelSeed, labelRound: ev.labelRound });
   const result = experiment.run(ev.conditionId, { flipTrainIndex: ev.flippedTrainIndex });
 
@@ -224,20 +277,18 @@ export function replayEvidence(ev) {
     return { ok: false, field: "sameSourceCount", stored: ev.sameSourceCount, recomputed: result.sameSourceCount };
   }
 
-  if (ev.forecast != null || ev.actualChanged != null) {
-    if (ev.flippedTrainIndex === null) {
-      return { ok: false, field: ev.forecast != null ? "forecast" : "actualChanged", message: "forecast/actualChanged present but no label was flipped" };
-    }
+  // Validation guarantees forecast and actualChanged are both arrays or both null,
+  // and that they are present only when a training label was flipped.
+  if (ev.forecast !== null) {
     const trial = experiment.flipTrial(ev.conditionId, ev.flippedTrainIndex);
-    if (ev.forecast != null) {
-      if (ev.forecast.length !== trial.forecast.length || ev.forecast.some((v, i) => v !== trial.forecast[i])) {
-        return { ok: false, field: "forecast", stored: [...ev.forecast], recomputed: [...trial.forecast] };
-      }
+    if (ev.forecast.length !== trial.forecast.length || ev.forecast.some((v, i) => v !== trial.forecast[i])) {
+      return { ok: false, field: "forecast", stored: [...ev.forecast], recomputed: [...trial.forecast] };
     }
-    if (ev.actualChanged != null) {
-      if (ev.actualChanged.length !== trial.actualChanged.length || ev.actualChanged.some((v, i) => v !== trial.actualChanged[i])) {
-        return { ok: false, field: "actualChanged", stored: [...ev.actualChanged], recomputed: [...trial.actualChanged] };
-      }
+    if (
+      ev.actualChanged.length !== trial.actualChanged.length ||
+      ev.actualChanged.some((v, i) => v !== trial.actualChanged[i])
+    ) {
+      return { ok: false, field: "actualChanged", stored: [...ev.actualChanged], recomputed: [...trial.actualChanged] };
     }
   }
 

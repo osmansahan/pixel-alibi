@@ -16,6 +16,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 body {
   margin: 0;
@@ -207,6 +208,11 @@ input[aria-invalid="true"] { border-color: var(--red); box-shadow: 0 0 0 2px rgb
 .why-box { background: #eef4fb; border-color: #bcd3ee; }
 .flip-box h3, .why-box h3 { margin-top: 0; }
 .flip-box p, .why-box p { font-size: 14px; margin: 6px 0; }
+.row-flip-form {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 10px; font-size: 13px;
+}
+.row-flip-form label { font-weight: 600; }
+.row-flip-form input[type="text"] { width: 64px; padding: 5px 8px; }
 .forecast-tiles { font-weight: 700; }
 .match-badge {
   display: inline-block; font-weight: 800; font-size: 12px; padding: 2px 9px; border-radius: 20px;
@@ -231,8 +237,10 @@ footer { color: var(--muted); font-size: 13px; padding: 8px 4px 0; }
 .noscript { padding: 20px; font-weight: 700; }
 
 @media (max-width: 1040px) {
-  .layout { grid-template-columns: 1fr; }
-  .inspector { position: static; }
+  /* Narrow screens: show the inspector (selected tile, forecast and flip
+     controls) before the 64-tile grid. */
+  .layout { display: flex; flex-direction: column; gap: 0; }
+  .inspector { order: -1; position: static; width: 100%; }
   .stat-row { grid-template-columns: repeat(2, 1fr); }
   .controls-panel { grid-template-columns: 1fr; }
 }
