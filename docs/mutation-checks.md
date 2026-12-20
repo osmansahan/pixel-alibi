@@ -3,8 +3,8 @@
 Each fault below was injected **one at a time** into a scratch copy of this
 repository (never into the submitted tree), the relevant test file was run,
 and the fault was reverted. After restoring all three files, the full suite
-passes again: **54 tests, 54 pass, 0 fail** (the 7 tests added later cover UI
-input rules, URL state and the stricter evidence schema; the faults below
+passes again: **56 tests, 56 pass, 0 fail** (the tests added later cover UI
+input rules, layout bounds, cleared-flip notices, URL state and the stricter evidence schema; the faults below
 target the core modules, whose relevant run counts are unchanged).
 
 | # | Deliberate fault | Relevant run | Caught by |

@@ -23,7 +23,13 @@ const MIME = {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://localhost");
-    let pathname = decodeURIComponent(url.pathname);
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end("Bad request");
+    }
     if (pathname === "/") pathname = "/index.html";
     const filePath = resolve(ROOT, "." + pathname.split("/").join(sep));
     if (filePath !== ROOT && !filePath.startsWith(ROOT + sep)) {

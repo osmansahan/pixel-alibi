@@ -92,6 +92,13 @@ test("validation names the field for unsupported version and broken shapes", () 
     (err) => err instanceof EvidenceError && err.field === "schemaVersion",
   );
 
+  const wrongGenerator = clone(sampleEvidence());
+  wrongGenerator.generatorVersion = "0.9.0";
+  assert.throws(
+    () => validateEvidence(wrongGenerator),
+    (err) => err instanceof EvidenceError && err.field === "generatorVersion",
+  );
+
   const missingSeed = clone(sampleEvidence());
   delete missingSeed.pixelSeed;
   assert.throws(() => validateEvidence(missingSeed), /pixelSeed/);

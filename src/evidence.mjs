@@ -153,8 +153,11 @@ export function validateEvidence(ev) {
   if (ev.schemaVersion !== EVIDENCE_SCHEMA_VERSION) {
     fail("schemaVersion", `unsupported schemaVersion: ${JSON.stringify(ev.schemaVersion)} (expected ${EVIDENCE_SCHEMA_VERSION})`);
   }
-  if (typeof ev.generatorVersion !== "string" || ev.generatorVersion.length === 0) {
-    fail("generatorVersion", "generatorVersion must be a non-empty string");
+  if (ev.generatorVersion !== GENERATOR_VERSION) {
+    fail(
+      "generatorVersion",
+      `unsupported generatorVersion: ${JSON.stringify(ev.generatorVersion)} (expected ${JSON.stringify(GENERATOR_VERSION)})`,
+    );
   }
   checkInt(ev.pixelSeed, "pixelSeed", 0, 4294967295);
   checkInt(ev.labelRound, "labelRound", 0, 100000);

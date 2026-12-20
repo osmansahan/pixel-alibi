@@ -5,6 +5,48 @@ import { intersectionPixels } from "./geometry.mjs";
 import { MAX_SEED, MAX_LABEL_ROUND } from "./generate.mjs";
 import { CONDITIONS, TEST_COUNT, TRAIN_COUNT } from "./split.mjs";
 
+export const SOURCE_CANVAS_WIDTH = 400;
+export const SOURCE_CANVAS_HEIGHT = 248;
+
+const SAME_SOURCE_LAYOUT = Object.freeze({
+  mode: "same",
+  scale: 18,
+  stripX: 20,
+  stripY: 34,
+  stripWidth: 360,
+  stripHeight: 180,
+  labelX: 20,
+  labelY: 24,
+});
+
+const DIFFERENT_SOURCE_LAYOUT = Object.freeze({
+  mode: "different",
+  scale: 10,
+  testLabelX: 100,
+  testLabelY: 16,
+  testStripX: 100,
+  testStripY: 22,
+  trainLabelX: 100,
+  trainLabelY: 139,
+  trainStripX: 100,
+  trainStripY: 145,
+  stripWidth: 200,
+  stripHeight: 100,
+});
+
+/** Canvas layout coordinates for the source-image diagram (400 x 248 px). */
+export function sourceStripLayout(sameSourceChosen) {
+  return sameSourceChosen ? SAME_SOURCE_LAYOUT : DIFFERENT_SOURCE_LAYOUT;
+}
+
+/** Human-readable notice when an active flip is cleared by another action. */
+export function formatClearedFlipNotice(trainIndex, reason) {
+  if (!Number.isInteger(trainIndex) || trainIndex < 0 || trainIndex >= TRAIN_COUNT || !reason) {
+    return null;
+  }
+  return `Previous flip on train #${trainIndex + 1} was cleared after ${reason}.`;
+}
+
 /**
  * Validate a seed typed by the user.
  * @returns {ok:true, value} or {ok:false, field:'seed', message}

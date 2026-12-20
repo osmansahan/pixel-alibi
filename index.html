@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pixel Alibi — The labels are random. Why is the score so high?</title>
 <meta name="description" content="An interactive experiment showing how overlapping image crops can make a classifier appear to predict random labels.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2318222e'/%3E%3Crect x='5' y='8' width='14' height='16' fill='none' stroke='%234da3ff' stroke-width='3'/%3E%3Crect x='13' y='8' width='14' height='16' fill='none' stroke='%23ff9233' stroke-width='3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -34,14 +35,15 @@
         <span class="stat-detail">predictions whose nearest training crop came from the test tile&rsquo;s own source image</span>
       </div>
       <div class="stat">
-        <span class="stat-label">Expected if neighbours were random</span>
+        <span class="stat-label">Expected (leakage + chance)</span>
         <span class="stat-value" id="statExpected">—</span>
-        <span class="stat-detail" id="statExpectedDetail">0.5 + 0.5 &times; same-source rate</span>
+        <span class="stat-detail" id="statExpectedDetail">0.5 + 0.5 &times; q (label-blind neighbours)</span>
       </div>
       <div class="stat">
         <span class="stat-label">Experiment state</span>
         <span class="stat-value stat-value-small" id="statState">Clean baseline</span>
         <span class="stat-detail" id="statMeta">—</span>
+        <span class="stat-notice" id="statNotice" role="status" aria-live="polite" hidden></span>
       </div>
     </div>
   </section>
@@ -90,7 +92,11 @@
       </form>
 
       <h3 class="subsection">Same test images, six training conditions</h3>
-      <p class="panel-sub">Select a row to isolate one variable at a time. &ldquo;Unseen regions&rdquo; replaces the paired training crops with crops from entirely new source images.</p>
+      <p class="panel-sub">Select a row to isolate one variable at a time. Bars always show the clean baseline for fair comparison; &ldquo;Unseen regions&rdquo; replaces the paired training crops with crops from entirely new source images.</p>
+      <div class="legend compare-legend" aria-hidden="true">
+        <span><i class="swatch swatch-bar-same"></i>Same-source neighbours (always correct in baseline)</span>
+        <span><i class="swatch swatch-bar-chance"></i>Other-source guesses correct by chance</span>
+      </div>
       <div id="compareBars" class="compare-bars"></div>
     </section>
 
@@ -119,6 +125,7 @@
       <div class="flip-box" id="flipBox">
         <h3>Flip one training label</h3>
         <p id="flipIntro">Forecast first: the model will tell you exactly which predictions depend on the training row you pick &mdash; the row chosen for this tile, any row from 1 to 128, or an unused row (forecast: no predictions). Applying the flip then recomputes everything from scratch &mdash; the forecast is never copied into the result.</p>
+        <p class="flip-notice" id="flipClearedNote" role="status" aria-live="polite" hidden></p>
         <div id="flipPreviewArea">
           <div class="btn-row">
             <button type="button" class="btn btn-primary" id="flipPreviewBtn">Forecast the flip</button>
@@ -160,7 +167,7 @@
     it never trusts a stored score. Export the current screen, then verify it:</p>
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="exportBtn">Export evidence (.json)</button>
-      <label class="btn btn-ghost file-btn" for="importInput">Verify an evidence file</label>
+      <button type="button" class="btn btn-ghost" id="importBtn">Verify an evidence file</button>
       <input type="file" id="importInput" accept=".json,application/json" hidden>
     </div>
     <div id="importResult" class="import-result" aria-live="polite"></div>
@@ -169,17 +176,19 @@
       <summary>Reference results &mdash; 100 seeds (label round 1)</summary>
       <p>Precomputed with <code>node scripts/run100.mjs</code> using seeds 1&ndash;100. These are <em>not</em> the
       numbers above: the panels on this page always show the single experiment currently on screen.</p>
-      <table>
-        <thead><tr><th>Condition</th><th>Correct / 6,400</th><th>Accuracy</th><th>Same-source neighbours / 6,400</th><th>Per-seed correct range (/64)</th></tr></thead>
-        <tbody>
-          <tr><td>80% overlap</td><td>6,400</td><td>100%</td><td>6,400</td><td>64&ndash;64</td></tr>
-          <tr><td>60% overlap</td><td>6,375</td><td>99.61%</td><td>6,345</td><td>62&ndash;64</td></tr>
-          <tr><td>40% overlap</td><td>5,176</td><td>80.88%</td><td>4,000</td><td>41&ndash;60</td></tr>
-          <tr><td>20% overlap</td><td>3,538</td><td>55.28%</td><td>743</td><td>26&ndash;45</td></tr>
-          <tr><td>Same source, 0% overlap</td><td>3,216</td><td>50.25%</td><td>49</td><td>21&ndash;42</td></tr>
-          <tr><td>Unseen regions</td><td>3,158</td><td>49.34%</td><td>0</td><td>21&ndash;41</td></tr>
-        </tbody>
-      </table>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Condition</th><th>Correct / 6,400</th><th>Accuracy</th><th>Same-source neighbours / 6,400</th><th>Per-seed correct range (/64)</th></tr></thead>
+          <tbody>
+            <tr><td>80% overlap</td><td>6,400</td><td>100%</td><td>6,400</td><td>64&ndash;64</td></tr>
+            <tr><td>60% overlap</td><td>6,375</td><td>99.61%</td><td>6,345</td><td>62&ndash;64</td></tr>
+            <tr><td>40% overlap</td><td>5,176</td><td>80.88%</td><td>4,000</td><td>41&ndash;60</td></tr>
+            <tr><td>20% overlap</td><td>3,538</td><td>55.28%</td><td>743</td><td>26&ndash;45</td></tr>
+            <tr><td>Same source, 0% overlap</td><td>3,216</td><td>50.25%</td><td>49</td><td>21&ndash;42</td></tr>
+            <tr><td>Unseen regions</td><td>3,158</td><td>49.34%</td><td>0</td><td>21&ndash;41</td></tr>
+          </tbody>
+        </table>
+      </div>
       <p class="panel-sub">At 40% overlap, 4,000 of 6,400 predictions retrieved their own source and were all correct;
       the remaining 2,400 split 1,176 / 2,400 &mdash; essentially chance. That decomposition is the mechanism.</p>
     </details>

@@ -6,10 +6,14 @@ import {
   buildInspectorModel,
   buildQuery,
   expectedAccuracy,
+  formatClearedFlipNotice,
   formatCount,
   formatPercent,
   parseQuery,
   pickUnusedTrainRow,
+  SOURCE_CANVAS_HEIGHT,
+  SOURCE_CANVAS_WIDTH,
+  sourceStripLayout,
   validateSeedInput,
   validateTrainRowInput,
 } from "../src/ui.mjs";
@@ -143,4 +147,30 @@ test("buildQuery omits defaults and round-trips through parseQuery", () => {
     test: 6,
     flipTrainIndex: 64,
   });
+});
+
+test("sourceStripLayout keeps strips and labels inside the canvas without overlap", () => {
+  const same = sourceStripLayout(true);
+  assert.equal(same.mode, "same");
+  assert.ok(same.stripX >= 0 && same.stripX + same.stripWidth <= SOURCE_CANVAS_WIDTH);
+  assert.ok(same.stripY > same.labelY && same.stripY + same.stripHeight <= SOURCE_CANVAS_HEIGHT);
+
+  const diff = sourceStripLayout(false);
+  assert.equal(diff.mode, "different");
+  assert.ok(diff.testStripX >= 0 && diff.testStripX + diff.stripWidth <= SOURCE_CANVAS_WIDTH);
+  assert.ok(diff.trainStripX >= 0 && diff.trainStripX + diff.stripWidth <= SOURCE_CANVAS_WIDTH);
+  assert.ok(diff.testLabelY > 0 && diff.testLabelY < diff.testStripY);
+  assert.ok(diff.testStripY + diff.stripHeight < diff.trainLabelY - 11, "train label must clear the test strip");
+  assert.ok(diff.trainLabelY < diff.trainStripY);
+  assert.ok(diff.trainStripY + diff.stripHeight <= SOURCE_CANVAS_HEIGHT);
+});
+
+test("formatClearedFlipNotice formats valid flips and ignores empty state", () => {
+  assert.equal(
+    formatClearedFlipNotice(0, "switching condition"),
+    "Previous flip on train #1 was cleared after switching condition.",
+  );
+  assert.equal(formatClearedFlipNotice(null, "switching condition"), null);
+  assert.equal(formatClearedFlipNotice(128, "switching condition"), null);
+  assert.equal(formatClearedFlipNotice(0, ""), null);
 });

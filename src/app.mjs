@@ -9,10 +9,12 @@ import {
   buildInspectorModel,
   buildQuery,
   expectedAccuracy,
+  formatClearedFlipNotice,
   formatCount,
   formatPercent,
   parseQuery,
   pickUnusedTrainRow,
+  sourceStripLayout,
   validateSeedInput,
   validateTrainRowInput,
 } from "./ui.mjs";
@@ -26,6 +28,7 @@ const els = {
   statExpectedDetail: $("statExpectedDetail"),
   statState: $("statState"),
   statMeta: $("statMeta"),
+  statNotice: $("statNotice"),
   conditionTabs: $("conditionTabs"),
   conditionNote: $("conditionNote"),
   seedForm: $("seedForm"),
@@ -53,6 +56,7 @@ const els = {
   flipRowForm: $("flipRowForm"),
   flipRowInput: $("flipRowInput"),
   flipRowError: $("flipRowError"),
+  flipClearedNote: $("flipClearedNote"),
   flipForecast: $("flipForecast"),
   flipForecastText: $("flipForecastText"),
   flipApplyBtn: $("flipApplyBtn"),
@@ -62,6 +66,7 @@ const els = {
   undoFlipBtn: $("undoFlipBtn"),
   whyText: $("whyText"),
   exportBtn: $("exportBtn"),
+  importBtn: $("importBtn"),
   importInput: $("importInput"),
   importResult: $("importResult"),
 };
@@ -92,10 +97,23 @@ const state = {
   pendingTrainIndex: null,
   pendingForecast: null,
   flipOutcome: null,
+  clearedFlipNotice: null,
 };
 let experiment = createExperiment({ pixelSeed: 1, labelRound: 0 });
 let baselineResult = null;
 let currentResult = null;
+
+function clearSeedError() {
+  els.seedError.hidden = true;
+  els.seedError.textContent = "";
+  els.seedInput.removeAttribute("aria-invalid");
+}
+
+function clearGotoError() {
+  els.gotoError.hidden = true;
+  els.gotoError.textContent = "";
+  els.gotoInput.removeAttribute("aria-invalid");
+}
 
 function clearRowError() {
   els.flipRowError.hidden = true;
@@ -108,11 +126,13 @@ function resetFlipRowForm() {
   clearRowError();
 }
 
-function clearFlipState() {
+function clearFlipState({ reason = null } = {}) {
+  const previousTrainIndex = state.flipTrainIndex;
   state.flipTrainIndex = null;
   state.pendingTrainIndex = null;
   state.pendingForecast = null;
   state.flipOutcome = null;
+  state.clearedFlipNotice = reason ? formatClearedFlipNotice(previousTrainIndex, reason) : null;
   resetFlipRowForm();
 }
 
@@ -169,36 +189,32 @@ function drawSourceStrip(model) {
     ctx.restore();
   };
 
-  if (model.sameSourceChosen) {
-    const s = 18;
-    const ox = 20;
-    const oy = 34;
+  const layout = sourceStripLayout(model.sameSourceChosen);
+  if (layout.mode === "same") {
     ctx.fillStyle = "#33414f";
     ctx.font = "bold 12px system-ui, sans-serif";
-    ctx.fillText(`SOURCE #${model.testEntry.sourceId + 1} (20 x 10)`, ox, oy - 10);
-    drawStrip(model.testEntry.sourceId, ox, oy, s);
-    drawWindow(ox, oy, s, model.testEntry.rect, "#1757a8");
-    drawWindow(ox, oy, s, model.chosenEntry.rect, "#d95f06");
+    ctx.fillText(`SOURCE #${model.testEntry.sourceId + 1} (20 x 10)`, layout.labelX, layout.labelY);
+    drawStrip(model.testEntry.sourceId, layout.stripX, layout.stripY, layout.scale);
+    drawWindow(layout.stripX, layout.stripY, layout.scale, model.testEntry.rect, "#1757a8");
+    drawWindow(layout.stripX, layout.stripY, layout.scale, model.chosenEntry.rect, "#d95f06");
     if (model.sharedPixelsWithChosen > 0) {
       const ix = Math.max(model.testEntry.rect.x, model.chosenEntry.rect.x);
       const iw = Math.min(
         model.testEntry.rect.x + model.testEntry.rect.w,
         model.chosenEntry.rect.x + model.chosenEntry.rect.w,
       ) - ix;
-      if (iw > 0) hatch(ox, oy, s, { x: ix, y: 0, w: iw, h: 10 });
+      if (iw > 0) hatch(layout.stripX, layout.stripY, layout.scale, { x: ix, y: 0, w: iw, h: 10 });
     }
   } else {
-    const s = 11;
-    const ox = 90;
     ctx.font = "bold 11px system-ui, sans-serif";
     ctx.fillStyle = "#1757a8";
-    ctx.fillText(`TEST SOURCE #${model.testEntry.sourceId + 1}`, 8, 20);
+    ctx.fillText(`TEST SOURCE #${model.testEntry.sourceId + 1}`, layout.testLabelX, layout.testLabelY);
+    drawStrip(model.testEntry.sourceId, layout.testStripX, layout.testStripY, layout.scale);
+    drawWindow(layout.testStripX, layout.testStripY, layout.scale, model.testEntry.rect, "#1757a8");
     ctx.fillStyle = "#d95f06";
-    ctx.fillText(`TRAIN SOURCE #${model.chosenEntry.sourceId + 1}`, 8, 132);
-    drawStrip(model.testEntry.sourceId, ox, 26, s);
-    drawWindow(ox, 26, s, model.testEntry.rect, "#1757a8");
-    drawStrip(model.chosenEntry.sourceId, ox, 138, s);
-    drawWindow(ox, 138, s, model.chosenEntry.rect, "#d95f06");
+    ctx.fillText(`TRAIN SOURCE #${model.chosenEntry.sourceId + 1}`, layout.trainLabelX, layout.trainLabelY);
+    drawStrip(model.chosenEntry.sourceId, layout.trainStripX, layout.trainStripY, layout.scale);
+    drawWindow(layout.trainStripX, layout.trainStripY, layout.scale, model.chosenEntry.rect, "#d95f06");
   }
 }
 
@@ -278,6 +294,9 @@ function tilesText(zeroBased) {
 
 function renderFlipArea(model) {
   const applied = state.flipTrainIndex !== null;
+  const clearedNote = !applied ? state.clearedFlipNotice : null;
+  els.flipClearedNote.hidden = !clearedNote;
+  els.flipClearedNote.textContent = clearedNote ?? "";
   els.flipPreviewArea.hidden = applied;
   els.flipResult.hidden = !applied;
   els.flipForecast.hidden = applied || state.pendingForecast === null;
@@ -356,6 +375,7 @@ function updateSelectionClasses() {
     else tile.removeAttribute("aria-current");
   });
   els.gotoInput.value = String(state.selectedTest + 1);
+  clearGotoError();
 }
 
 function buildCompareBars() {
@@ -383,6 +403,8 @@ function buildCompareBars() {
 }
 
 function renderAll() {
+  const activeConditionInBars =
+    typeof document !== "undefined" && els.compareBars.contains(document.activeElement);
   baselineResult = experiment.run(state.conditionId);
   currentResult =
     state.flipTrainIndex === null
@@ -403,6 +425,8 @@ function renderAll() {
       : "Clean baseline";
   els.statMeta.textContent =
     `Seed ${experiment.pixelSeed} · Label round ${experiment.labelRound + 1} · ${currentResult.condition.label}`;
+  els.statNotice.hidden = !state.clearedFlipNotice;
+  els.statNotice.textContent = state.clearedFlipNotice ?? "";
   els.labelRoundNote.textContent =
     `Label round ${experiment.labelRound + 1}. Images and neighbour choices do not change — only the answers do.`;
   els.conditionNote.textContent =
@@ -417,6 +441,10 @@ function renderAll() {
   buildGrid(currentResult);
   updateSelectionClasses();
   buildCompareBars();
+  if (activeConditionInBars) {
+    const activeBar = els.compareBars.querySelector(`.compare-row[data-condition-id="${state.conditionId}"]`);
+    if (activeBar) activeBar.focus();
+  }
   highlightAffected();
   renderInspector();
   syncUrl();
@@ -444,17 +472,17 @@ function setCondition(conditionId) {
     renderAll();
     return;
   }
+  const reason = conditionId === state.conditionId ? "resetting the condition" : "switching condition";
   state.conditionId = conditionId;
-  clearFlipState(); // interventions never carry across conditions
+  clearFlipState({ reason }); // interventions never carry across conditions
   renderAll();
 }
 
 function applySeedValue(value) {
   experiment = createExperiment({ pixelSeed: value, labelRound: 0 });
-  clearFlipState();
+  clearFlipState({ reason: "changing pixel seed" });
   els.seedInput.value = String(value);
-  els.seedError.hidden = true;
-  els.seedInput.removeAttribute("aria-invalid");
+  clearSeedError();
   renderAll();
 }
 
@@ -477,8 +505,7 @@ function loadExperiment({
     state.flipOutcome = trial;
   }
   els.seedInput.value = String(experiment.pixelSeed);
-  els.seedError.hidden = true;
-  els.seedInput.removeAttribute("aria-invalid");
+  clearSeedError();
 }
 
 // Keep the address bar shareable: seed, round, condition, selected tile and
@@ -507,12 +534,19 @@ function syncUrl() {
 function setPendingForecast(trainIndex) {
   if (!currentResult || state.flipTrainIndex !== null) return;
   if (!Number.isInteger(trainIndex) || trainIndex < 0 || trainIndex >= currentResult.train.length) return;
+  state.clearedFlipNotice = null;
   state.pendingTrainIndex = trainIndex;
   state.pendingForecast = experiment.forecastAffected(currentResult, trainIndex);
   els.flipRowInput.value = String(trainIndex + 1);
   clearRowError();
+  renderAllNoticeOnly();
   renderInspector();
   highlightAffected();
+}
+
+function renderAllNoticeOnly() {
+  els.statNotice.hidden = !state.clearedFlipNotice;
+  els.statNotice.textContent = state.clearedFlipNotice ?? "";
 }
 
 // ---- Condition tabs -------------------------------------------------------
@@ -543,6 +577,8 @@ els.seedForm.addEventListener("submit", (event) => {
   applySeedValue(checked.value);
 });
 
+els.seedInput.addEventListener("input", clearSeedError);
+
 // Leaving the field with a valid new seed applies it right away, so a later
 // click on "Redraw all labels" can never silently act on the previous seed.
 els.seedInput.addEventListener("change", () => {
@@ -553,8 +589,7 @@ els.seedInput.addEventListener("change", () => {
   }
   if (checked.value === experiment.pixelSeed) {
     els.seedInput.value = String(checked.value);
-    els.seedError.hidden = true;
-    els.seedInput.removeAttribute("aria-invalid");
+    clearSeedError();
     return;
   }
   applySeedValue(checked.value);
@@ -568,12 +603,22 @@ els.randomSeedBtn.addEventListener("click", () => {
 });
 
 els.redrawBtn.addEventListener("click", () => {
+  const checked = validateSeedInput(els.seedInput.value);
+  if (!checked.ok) {
+    showSeedError(checked.message);
+    els.seedInput.focus();
+    return;
+  }
+  if (checked.value !== experiment.pixelSeed) {
+    applySeedValue(checked.value);
+    return;
+  }
   if (experiment.labelRound >= 100000) {
     showSeedError("Label round limit reached for this seed. Apply a new pixel seed to continue.");
     return;
   }
   experiment = experiment.withLabelRound(experiment.labelRound + 1);
-  clearFlipState();
+  clearFlipState({ reason: "redrawing labels" });
   renderAll();
 });
 
@@ -606,10 +651,11 @@ els.gotoForm.addEventListener("submit", (event) => {
     els.gotoInput.setAttribute("aria-invalid", "true");
     return;
   }
-  els.gotoError.hidden = true;
-  els.gotoInput.removeAttribute("aria-invalid");
+  clearGotoError();
   selectTest(value - 1, { focus: true });
 });
+
+els.gotoInput.addEventListener("input", clearGotoError);
 
 // ---- Flip flow --------------------------------------------------------------
 els.flipPreviewBtn.addEventListener("click", () => {
@@ -645,6 +691,7 @@ els.flipCancelBtn.addEventListener("click", () => {
   clearRowError();
   renderInspector();
   highlightAffected();
+  els.flipPreviewBtn.focus();
 });
 
 els.flipApplyBtn.addEventListener("click", () => {
@@ -654,6 +701,7 @@ els.flipApplyBtn.addEventListener("click", () => {
   state.flipOutcome = trial;
   state.pendingForecast = null;
   state.pendingTrainIndex = null;
+  state.clearedFlipNotice = null;
   currentResult = trial.after;
   renderAll();
   // The preview buttons are hidden now; move focus to the active follow-up action.
@@ -689,13 +737,26 @@ els.exportBtn.addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
+els.importBtn.addEventListener("click", () => {
+  els.importInput.click();
+});
+
 els.importInput.addEventListener("change", async () => {
   const file = els.importInput.files && els.importInput.files[0];
   els.importInput.value = "";
   if (!file) return;
 
+  const renderImportStatus = (badgeClass, badgeText, nodes) => {
+    const badge = document.createElement("span");
+    badge.className = badgeClass;
+    badge.textContent = badgeText;
+    els.importResult.replaceChildren(badge, document.createTextNode(" "), ...nodes);
+  };
+
   const showFailure = (message) => {
-    els.importResult.innerHTML = `<span class="fail">Verification failed.</span> ${message} The experiment on screen is unchanged.`;
+    renderImportStatus("fail", "Verification failed.", [
+      document.createTextNode(`${message} The experiment on screen is unchanged.`),
+    ]);
   };
 
   if (file.size > DEFAULT_MAX_BYTES) {
@@ -721,9 +782,6 @@ els.importInput.addEventListener("change", async () => {
     return;
   }
 
-  els.importResult.innerHTML =
-    `<span class="pass">Verification passed.</span> This file replays exactly: seed ${outcome.summary.pixelSeed}, ` +
-    `label round ${outcome.summary.labelRound + 1}, ${outcome.summary.correctCount} / 64 correct.`;
   const loadBtn = document.createElement("button");
   loadBtn.type = "button";
   loadBtn.className = "btn";
@@ -737,12 +795,21 @@ els.importInput.addEventListener("change", async () => {
       flipTrainIndex: evidence.flippedTrainIndex,
     });
     renderAll();
-    els.importResult.innerHTML =
-      `<span class="pass">Loaded.</span> Showing seed ${evidence.pixelSeed}, label round ${evidence.labelRound + 1}` +
-      (evidence.flippedTrainIndex !== null ? `, with train #${evidence.flippedTrainIndex + 1} flipped.` : ".");
+    renderImportStatus("pass", "Loaded.", [
+      document.createTextNode(
+        `Showing seed ${evidence.pixelSeed}, label round ${evidence.labelRound + 1}` +
+          (evidence.flippedTrainIndex !== null ? `, with train #${evidence.flippedTrainIndex + 1} flipped.` : "."),
+      ),
+    ]);
   });
-  els.importResult.appendChild(document.createTextNode(" "));
-  els.importResult.appendChild(loadBtn);
+
+  renderImportStatus("pass", "Verification passed.", [
+    document.createTextNode(
+      `This file replays exactly: seed ${outcome.summary.pixelSeed}, label round ${outcome.summary.labelRound + 1}, ` +
+        `${outcome.summary.correctCount} / 64 correct. `,
+    ),
+    loadBtn,
+  ]);
 });
 
 // Open the experiment described by the URL (if any) instead of always seed 1.
