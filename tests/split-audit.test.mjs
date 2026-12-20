@@ -143,3 +143,169 @@ test("repairCustomSplit finds minimal-movement group split and locked-test drop 
   assert.equal(sharedRepair.groupSplit.report.sharedSourceTestCount, 0);
   assert.equal(sharedRepair.lockedTestDrop.feasible, false);
 });
+
+test("already-disjoint splits with 200, 201 and 2,000 unique sources move zero rows", () => {
+  for (const count of [200, 201, 2000]) {
+    const trainCount = Math.floor(count / 2);
+    const records = Array.from({ length: count }, (_, i) => ({
+      sampleId: `s${i}`,
+      sourceId: `src_${i}`,
+      split: i < trainCount ? "train" : "test",
+      rect: { x: 0, y: 0, width: 10, height: 10 },
+    }));
+    const repair = repairCustomSplit(records);
+    assert.equal(repair.groupSplit.feasible, true, `count=${count}`);
+    assert.equal(repair.groupSplit.movedCount, 0, `count=${count}`);
+    assert.equal(repair.groupSplit.keptInPlaceCount, count, `count=${count}`);
+    assert.equal(repair.groupSplit.report.sharedSourceTestCount, 0, `count=${count}`);
+    assert.equal(repair.groupSplit.report.overlappingTestCount, 0, `count=${count}`);
+  }
+});
+
+test("mixed leaky split with 250 unique sources finds exact minimum moves", () => {
+  const records = [];
+  let seq = 0;
+  const pushRow = (sourceId, split, x = 0) => {
+    records.push({
+      sampleId: `r${seq++}`,
+      sourceId,
+      split,
+      rect: { x, y: 0, width: 10, height: 10 },
+    });
+  };
+  // 120 disjoint train-only sources (0 moves)
+  for (let i = 0; i < 120; i++) pushRow(`tr_${i}`, "train");
+  // 120 disjoint test-only sources (0 moves)
+  for (let i = 0; i < 120; i++) pushRow(`te_${i}`, "test");
+  // 5 asymmetric leaky sources: 3 train + 1 test each -> min 1 move each (5 moves)
+  for (let i = 0; i < 5; i++) {
+    pushRow(`asym_${i}`, "train", 0);
+    pushRow(`asym_${i}`, "train", 2);
+    pushRow(`asym_${i}`, "train", 4);
+    pushRow(`asym_${i}`, "test", 1);
+  }
+  // 5 tied 1:1 leaky sources -> min 1 move each (5 moves)
+  for (let i = 0; i < 5; i++) {
+    pushRow(`tied_${i}`, "train", 0);
+    pushRow(`tied_${i}`, "test", 2);
+  }
+  const repair = repairCustomSplit(records);
+  assert.equal(repair.groupSplit.feasible, true);
+  assert.equal(repair.groupSplit.movedCount, 10);
+  assert.equal(repair.groupSplit.retentionPct, 100);
+  assert.equal(repair.groupSplit.report.sharedSourceTestCount, 0);
+  assert.equal(repair.groupSplit.report.overlappingTestCount, 0);
+});
+
+test("exact group split handles all-train-majority, all-test-majority and all-tied edge cases", () => {
+  const buildFromCounts = (specs) => {
+    const out = [];
+    let seq = 0;
+    for (const [sourceId, tr, te] of specs) {
+      for (let i = 0; i < tr; i++) out.push({ sampleId: `id_${seq++}`, sourceId, split: "train", rect: { x: 0, y: 0, width: 10, height: 10 } });
+      for (let i = 0; i < te; i++) out.push({ sampleId: `id_${seq++}`, sourceId, split: "test", rect: { x: 0, y: 0, width: 10, height: 10 } });
+    }
+    return out;
+  };
+
+  // All strict train-majority: (3,1) and (2,1) -> move (2,1) to test => 1 + 2 = 3 moves.
+  const allTrain = repairCustomSplit(buildFromCounts([["a", 3, 1], ["b", 2, 1]]));
+  assert.equal(allTrain.groupSplit.movedCount, 3);
+  assert.equal(allTrain.groupSplit.report.testCount, 3);
+  assert.equal(allTrain.groupSplit.report.sharedSourceTestCount, 0);
+
+  // All strict test-majority: (1,4) and (1,2) -> move (1,2) to train => 1 + 2 = 3 moves.
+  const allTest = repairCustomSplit(buildFromCounts([["a", 1, 4], ["b", 1, 2]]));
+  assert.equal(allTest.groupSplit.movedCount, 3);
+  assert.equal(allTest.groupSplit.report.trainCount, 3);
+  assert.equal(allTest.groupSplit.report.sharedSourceTestCount, 0);
+
+  // All tied: (1,1), (2,2), (3,3) -> origTest = 6; putting (3,3) or (1,1)+(2,2) in test achieves exact balance (dist=0, moves=6).
+  const allTied = repairCustomSplit(buildFromCounts([["a", 1, 1], ["b", 2, 2], ["c", 3, 3]]));
+  assert.equal(allTied.groupSplit.movedCount, 6);
+  assert.equal(allTied.groupSplit.report.testCount, 6);
+  assert.equal(allTied.groupSplit.report.sharedSourceTestCount, 0);
+});
+
+test("exact group split matches exhaustive brute-force optimum on 30 random small datasets", () => {
+  let rng = 0x12345678;
+  const nextInt = (max) => {
+    rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+    return rng % max;
+  };
+
+  for (let trial = 0; trial < 30; trial++) {
+    const gCount = 2 + nextInt(9); // 2..10 groups -> at most 1022 valid masks
+    const mode = trial % 4; // 0 mixed, 1 all-tied, 2 all-train-majority, 3 all-test-majority
+    const groups = [];
+    const records = [];
+    let origTest = 0;
+    let total = 0;
+    let seq = 0;
+
+    for (let g = 0; g < gCount; g++) {
+      let tr;
+      let te;
+      if (mode === 1) {
+        const k = 1 + nextInt(4);
+        tr = k;
+        te = k;
+      } else if (mode === 2) {
+        te = nextInt(3);
+        tr = te + 1 + nextInt(4);
+      } else if (mode === 3) {
+        tr = nextInt(3);
+        te = tr + 1 + nextInt(4);
+      } else {
+        tr = nextInt(5);
+        te = nextInt(5);
+        if (tr === 0 && te === 0) tr = 1;
+      }
+      const sourceId = `g${g}`;
+      groups.push({ sourceId, trainCount: tr, testCount: te, totalCount: tr + te });
+      origTest += te;
+      total += tr + te;
+      for (let i = 0; i < tr; i++) records.push({ sampleId: `r${seq++}`, sourceId, split: "train", rect: { x: 0, y: 0, width: 10, height: 10 } });
+      for (let i = 0; i < te; i++) records.push({ sampleId: `r${seq++}`, sourceId, split: "test", rect: { x: 0, y: 0, width: 10, height: 10 } });
+    }
+
+    if (origTest === 0 || origTest === total) {
+      records[0].split = origTest === 0 ? "test" : "train";
+      const target = groups.find((item) => item.sourceId === records[0].sourceId);
+      target.trainCount += origTest === 0 ? -1 : 1;
+      target.testCount += origTest === 0 ? 1 : -1;
+      origTest = origTest === 0 ? 1 : total - 1;
+    }
+
+    let bestMoves = Infinity;
+    let bestDist = Infinity;
+    const totalMasks = 1 << gCount;
+    for (let mask = 1; mask < totalMasks - 1; mask++) {
+      let moves = 0;
+      let testRows = 0;
+      for (let g = 0; g < gCount; g++) {
+        if ((mask & (1 << g)) !== 0) {
+          moves += groups[g].trainCount;
+          testRows += groups[g].totalCount;
+        } else {
+          moves += groups[g].testCount;
+        }
+      }
+      const dist = Math.abs(testRows - origTest);
+      if (moves < bestMoves || (moves === bestMoves && dist < bestDist)) {
+        bestMoves = moves;
+        bestDist = dist;
+      }
+    }
+
+    const repair = repairCustomSplit(records);
+    assert.equal(repair.groupSplit.feasible, true, `trial ${trial}`);
+    assert.equal(repair.groupSplit.report.sharedSourceTestCount, 0, `trial ${trial}`);
+    assert.equal(repair.groupSplit.movedCount, bestMoves, `trial ${trial} mode ${mode}: movedCount`);
+    assert.equal(
+      Math.abs(repair.groupSplit.report.testCount - origTest),
+      bestDist,
+      `trial ${trial} mode ${mode}: testCount distance`,
+    );
+  }
+});

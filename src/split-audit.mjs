@@ -418,6 +418,110 @@ export function formatSplitCsv(records) {
  * Both repaired splits are re-audited to guarantee zero shared sources and
  * zero overlapping pixels.
  */
+/**
+ * Globally optimal minimal-movement source-grouped assignment across all
+ * supported inputs (up to SPLIT_AUDIT_MAX_ROWS, no source-count cap).
+ * Lexicographically minimizes total moved rows, then |newTestCount - origTestCount|,
+ * subject to 1 <= newTestCount <= totalSamples - 1.
+ */
+function solveExactGroupSplit(groups, origTestCount, totalSamples) {
+  const strictTrain = [];
+  const strictTest = [];
+  const tied = [];
+  for (const g of groups) {
+    if (g.trainCount > g.testCount) strictTrain.push(g);
+    else if (g.testCount > g.trainCount) strictTest.push(g);
+    else tied.push(g);
+  }
+
+  const testSources = new Set();
+
+  // Case A: zero excess penalty above sum(min(trainCount, testCount)) is achievable.
+  if (tied.length > 0 || (strictTrain.length > 0 && strictTest.length > 0)) {
+    let baseTest = 0;
+    for (const g of strictTest) {
+      testSources.add(g.sourceId);
+      baseTest += g.totalCount;
+    }
+
+    if (tied.length > 0) {
+      let halfTotal = 0;
+      for (const g of tied) halfTotal += g.trainCount;
+      const parentGroup = new Int32Array(halfTotal + 1).fill(-1);
+      parentGroup[0] = -2;
+      let running = 0;
+      for (let i = 0; i < tied.length; i++) {
+        const h = tied[i].trainCount;
+        for (let s = running; s >= 0; s--) {
+          if (parentGroup[s] !== -1 && parentGroup[s + h] === -1) {
+            parentGroup[s + h] = i;
+          }
+        }
+        running += h;
+      }
+
+      let bestS = -1;
+      let bestDist = Infinity;
+      for (let s = 0; s <= halfTotal; s++) {
+        if (parentGroup[s] === -1) continue;
+        const t = baseTest + 2 * s;
+        if (t < 1 || t > totalSamples - 1) continue;
+        const dist = Math.abs(t - origTestCount);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestS = s;
+        }
+      }
+
+      let cur = bestS;
+      while (cur > 0) {
+        const idx = parentGroup[cur];
+        testSources.add(tied[idx].sourceId);
+        cur -= tied[idx].trainCount;
+      }
+    }
+    return testSources;
+  }
+
+  // Case B: every group has strict train majority -> flip exactly one group to test.
+  if (strictTest.length === 0) {
+    let best = strictTrain[0];
+    let bestPenalty = best.trainCount - best.testCount;
+    let bestDist = Math.abs(best.totalCount - origTestCount);
+    for (let i = 1; i < strictTrain.length; i++) {
+      const g = strictTrain[i];
+      const penalty = g.trainCount - g.testCount;
+      const dist = Math.abs(g.totalCount - origTestCount);
+      if (penalty < bestPenalty || (penalty === bestPenalty && dist < bestDist)) {
+        best = g;
+        bestPenalty = penalty;
+        bestDist = dist;
+      }
+    }
+    testSources.add(best.sourceId);
+    return testSources;
+  }
+
+  // Case C: every group has strict test majority -> flip exactly one group to train.
+  let best = strictTest[0];
+  let bestPenalty = best.testCount - best.trainCount;
+  let bestDist = Math.abs((totalSamples - best.totalCount) - origTestCount);
+  for (let i = 1; i < strictTest.length; i++) {
+    const g = strictTest[i];
+    const penalty = g.testCount - g.trainCount;
+    const dist = Math.abs((totalSamples - g.totalCount) - origTestCount);
+    if (penalty < bestPenalty || (penalty === bestPenalty && dist < bestDist)) {
+      best = g;
+      bestPenalty = penalty;
+      bestDist = dist;
+    }
+  }
+  for (const g of strictTest) {
+    if (g !== best) testSources.add(g.sourceId);
+  }
+  return testSources;
+}
+
 export function repairCustomSplit(records) {
   const before = auditCustomSplit(records);
   const groupMap = new Map();
@@ -456,7 +560,7 @@ export function repairCustomSplit(records) {
       ),
   );
 
-  // Strategy A: optimal minimal-movement source-grouped re-split.
+  // Strategy A: globally optimal minimal-movement source-grouped re-split.
   let groupSplit;
   if (groups.length < 2) {
     groupSplit = Object.freeze({
@@ -464,72 +568,17 @@ export function repairCustomSplit(records) {
       reason: "At least two distinct source_id values are required to build a disjoint split.",
     });
   } else {
-    let repairedRecords;
-    if (groups.length <= 200 && records.length <= SPLIT_AUDIT_MAX_ROWS) {
-      const total = records.length;
-      const INF = 1e9;
-      let dp = new Int32Array(total + 1).fill(INF);
-      dp[0] = 0;
-      const choices = [];
-      for (let k = 0; k < groups.length; k++) {
-        const g = groups[k];
-        const nextDp = new Int32Array(total + 1).fill(INF);
-        const choice = new Uint8Array(total + 1);
-        for (let t = 0; t <= total; t++) {
-          if (dp[t] >= INF) continue;
-          const keepTrain = dp[t] + g.testCount;
-          if (keepTrain < nextDp[t]) {
-            nextDp[t] = keepTrain;
-            choice[t] = 0;
-          }
-          const nt = t + g.totalCount;
-          if (nt <= total) {
-            const keepTest = dp[t] + g.trainCount;
-            if (keepTest < nextDp[nt]) {
-              nextDp[nt] = keepTest;
-              choice[nt] = 1;
-            }
-          }
-        }
-        dp = nextDp;
-        choices.push(choice);
-      }
-
-      // Every group has totalCount >= 1, so 1 <= t <= total - 1 guarantees >=1 train and >=1 test source.
-      let bestT = -1;
-      let bestMoved = INF;
-      let bestDist = INF;
-      for (let t = 1; t < total; t++) {
-        if (dp[t] >= INF) continue;
-        const dist = Math.abs(t - before.testCount);
-        if (dp[t] < bestMoved || (dp[t] === bestMoved && dist < bestDist)) {
-          bestMoved = dp[t];
-          bestDist = dist;
-          bestT = t;
-        }
-      }
-
-      const testSources = new Set();
-      let curT = bestT;
-      for (let k = groups.length - 1; k >= 0; k--) {
-        if (choices[k][curT] === 1) {
-          testSources.add(groups[k].sourceId);
-          curT -= groups[k].totalCount;
-        }
-      }
-      repairedRecords = Object.freeze(
-        records.map((r) =>
-          Object.freeze({
-            sampleId: r.sampleId,
-            sourceId: r.sourceId,
-            split: testSources.has(r.sourceId) ? "test" : "train",
-            rect: Object.freeze({ ...r.rect }),
-          }),
-        ),
-      );
-    } else {
-      repairedRecords = suggestGroupSplit(records);
-    }
+    const testSources = solveExactGroupSplit(groups, before.testCount, records.length);
+    const repairedRecords = Object.freeze(
+      records.map((r) =>
+        Object.freeze({
+          sampleId: r.sampleId,
+          sourceId: r.sourceId,
+          split: testSources.has(r.sourceId) ? "test" : "train",
+          rect: Object.freeze({ ...r.rect }),
+        }),
+      ),
+    );
 
     const after = auditCustomSplit(repairedRecords);
     let movedCount = 0;
