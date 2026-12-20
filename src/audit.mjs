@@ -8,6 +8,7 @@
 // histograms, training labels and an excluded index — never test labels.
 // Original training indices and lowest-index tie-breaking are always preserved.
 
+import { generateLabels, MAX_LABEL_ROUND } from "./generate.mjs";
 import { histogram, squaredDistance } from "./predict.mjs";
 import { CONDITIONS, TEST_COUNT } from "./split.mjs";
 
@@ -280,4 +281,79 @@ export function formatAuditCsv(seedRows) {
     );
   }
   return lines.join("\n") + "\n";
+}
+
+/**
+ * Run `rounds` independent coin-flip label draws on the fixed images and
+ * neighbour choices of a clean baseline and its same-source exclusion audit.
+ * Since pixels and neighbours do not depend on labels, each round only needs
+ * a fresh label stream — allowing 1,000 rounds in a few tens of milliseconds.
+ */
+export function runLabelRandomization(result, audit, { rounds = 1000, startRound = 0 } = {}) {
+  if (!result || typeof result !== "object") {
+    throw new TypeError("result must be an experiment run object");
+  }
+  if (result.flipTrainIndex !== null) {
+    throw new RangeError("Label randomization requires a clean baseline (flipTrainIndex must be null)");
+  }
+  if (!audit || typeof audit !== "object" || audit.conditionId !== result.conditionId) {
+    throw new RangeError("audit must match the supplied baseline result");
+  }
+  if (!Number.isInteger(rounds) || rounds < 1 || rounds > 5000) {
+    throw new RangeError("rounds must be a whole number in 1..5000");
+  }
+  if (!Number.isInteger(startRound) || startRound < 0 || startRound + rounds > MAX_LABEL_ROUND + 1) {
+    throw new RangeError(`startRound..startRound+rounds-1 must stay within 0..${MAX_LABEL_ROUND}`);
+  }
+
+  const total = result.test.length;
+  const testSrc = result.test.map((t) => t.sourceId);
+  const origTrainSrc = result.neighbours.map((n) => result.train[n].sourceId);
+  const exclTrainSrc = audit.rows.map((r) => result.train[r.excludedNeighbour].sourceId);
+
+  const origHistogram = new Uint32Array(total + 1);
+  const exclHistogram = new Uint32Array(total + 1);
+  let origSum = 0;
+  let exclSum = 0;
+  let origMin = total;
+  let origMax = 0;
+  let exclMin = total;
+  let exclMax = 0;
+
+  for (let r = startRound; r < startRound + rounds; r++) {
+    const labels = generateLabels(result.pixelSeed, r);
+    let oc = 0;
+    let ec = 0;
+    for (let i = 0; i < total; i++) {
+      const tl = labels[testSrc[i]];
+      if (labels[origTrainSrc[i]] === tl) oc += 1;
+      if (labels[exclTrainSrc[i]] === tl) ec += 1;
+    }
+    origHistogram[oc] += 1;
+    exclHistogram[ec] += 1;
+    origSum += oc;
+    exclSum += ec;
+    if (oc < origMin) origMin = oc;
+    if (oc > origMax) origMax = oc;
+    if (ec < exclMin) exclMin = ec;
+    if (ec > exclMax) exclMax = ec;
+  }
+
+  return Object.freeze({
+    rounds,
+    startRound,
+    pixelSeed: result.pixelSeed,
+    conditionId: result.conditionId,
+    total,
+    origHistogram,
+    exclHistogram,
+    origMeanPct: roundPct(origSum, rounds * total),
+    exclMeanPct: roundPct(exclSum, rounds * total),
+    origMin,
+    origMax,
+    exclMin,
+    exclMax,
+    origPerfectCount: origHistogram[total],
+    exclPerfectCount: exclHistogram[total],
+  });
 }

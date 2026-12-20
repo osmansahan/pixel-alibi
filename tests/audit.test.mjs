@@ -7,6 +7,7 @@ import {
   formatAuditCsv,
   placeboIndexFor,
   predictExcluding,
+  runLabelRandomization,
   runLeakageAudit,
   summarizeAuditBatch,
 } from "../src/audit.mjs";
@@ -252,4 +253,72 @@ test("100-seed counterfactual audit reproduces all six reference rows", () => {
       `${s.conditionId} 100-seed reference mismatch`,
     );
   }
+});
+
+test("runLabelRandomization matches full scratch recomputation across all six conditions", () => {
+  const seed = 1;
+  const rounds = 8;
+  const baseExp = createExperiment({ pixelSeed: seed, labelRound: 0 });
+  for (const condition of CONDITIONS) {
+    const baseRes = baseExp.run(condition.id);
+    const baseAudit = runLeakageAudit(baseRes);
+    const fast = runLabelRandomization(baseRes, baseAudit, { rounds, startRound: 0 });
+
+    const origHist = new Uint32Array(65);
+    const exclHist = new Uint32Array(65);
+    let origMin = 64, origMax = 0, exclMin = 64, exclMax = 0;
+    let origSum = 0, exclSum = 0;
+    for (let r = 0; r < rounds; r++) {
+      const exp = createExperiment({ pixelSeed: seed, labelRound: r });
+      const res = exp.run(condition.id);
+      const aud = runLeakageAudit(res);
+      origHist[aud.baselineCorrect] += 1;
+      exclHist[aud.excludedCorrect] += 1;
+      origSum += aud.baselineCorrect;
+      exclSum += aud.excludedCorrect;
+      if (aud.baselineCorrect < origMin) origMin = aud.baselineCorrect;
+      if (aud.baselineCorrect > origMax) origMax = aud.baselineCorrect;
+      if (aud.excludedCorrect < exclMin) exclMin = aud.excludedCorrect;
+      if (aud.excludedCorrect > exclMax) exclMax = aud.excludedCorrect;
+    }
+
+    assert.deepEqual([...fast.origHistogram], [...origHist], `${condition.id} origHistogram`);
+    assert.deepEqual([...fast.exclHistogram], [...exclHist], `${condition.id} exclHistogram`);
+    assert.equal(fast.origMin, origMin);
+    assert.equal(fast.origMax, origMax);
+    assert.equal(fast.exclMin, exclMin);
+    assert.equal(fast.exclMax, exclMax);
+    assert.equal(fast.origMeanPct, Math.round((origSum / (rounds * 64)) * 10000) / 100);
+    assert.equal(fast.exclMeanPct, Math.round((exclSum / (rounds * 64)) * 10000) / 100);
+  }
+});
+
+test("runLabelRandomization 1,000-round test on seed 1 overlap80", () => {
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const r80 = exp.run("overlap80");
+  const a80 = runLeakageAudit(r80);
+  const rand = runLabelRandomization(r80, a80, { rounds: 1000 });
+
+  assert.equal(rand.rounds, 1000);
+  assert.equal(rand.origPerfectCount, 1000);
+  assert.equal(rand.origMeanPct, 100);
+  assert.equal(rand.exclPerfectCount, 0);
+  assert.ok(rand.exclMeanPct >= 45 && rand.exclMeanPct <= 55, `unexpected exclMeanPct: ${rand.exclMeanPct}`);
+  const origSum = rand.origHistogram.reduce((a, b) => a + b, 0);
+  const exclSum = rand.exclHistogram.reduce((a, b) => a + b, 0);
+  assert.equal(origSum, 1000);
+  assert.equal(exclSum, 1000);
+});
+
+test("runLabelRandomization rejects invalid rounds, startRound and flipped runs", () => {
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const r80 = exp.run("overlap80");
+  const a80 = runLeakageAudit(r80);
+  const flipped = exp.run("overlap80", { flipTrainIndex: 0 });
+
+  assert.throws(() => runLabelRandomization(flipped, a80), /clean baseline/);
+  assert.throws(() => runLabelRandomization(r80, a80, { rounds: 0 }), /rounds/);
+  assert.throws(() => runLabelRandomization(r80, a80, { rounds: -1 }), /rounds/);
+  assert.throws(() => runLabelRandomization(r80, a80, { rounds: 10000 }), /rounds/);
+  assert.throws(() => runLabelRandomization(r80, a80, { rounds: 5, startRound: 100000 }), /startRound/);
 });
