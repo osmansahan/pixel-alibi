@@ -3,8 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pixel Alibi — The labels are random. Why is the score so high?</title>
-<meta name="description" content="An interactive experiment showing how overlapping image crops can make a classifier appear to predict random labels.">
+<title>Pixel Alibi — 100% accuracy on random labels. Can you find the leak?</title>
+<meta name="description" content="An interactive ML evaluation experiment: exclude one same-source training example vs an unrelated placebo and watch 100% accuracy on coin-flip labels collapse.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Pixel Alibi — Counterfactual Leakage Audit">
+<meta property="og:description" content="Random labels, 100% accuracy. Remove one unrelated example: 100%. Remove the same-source example: 50.56% across 6,400 predictions.">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="Pixel Alibi — Counterfactual Leakage Audit">
+<meta name="twitter:description" content="Interactive experiment demonstrating source-reuse data leakage with placebo controls, attribution maps and independent replay.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%2318222e'/%3E%3Crect x='5' y='8' width='14' height='16' fill='none' stroke='%234da3ff' stroke-width='3'/%3E%3Crect x='13' y='8' width='14' height='16' fill='none' stroke='%23ff9233' stroke-width='3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
@@ -16,12 +22,20 @@
 
 <main>
   <section class="hero">
-    <p class="eyebrow">An interactive experiment in data leakage</p>
-    <h1>The labels are random.<br>Why is the score so high?</h1>
-    <p class="lede">Every source image below was labelled by flipping a coin, and the model only ever sees a
-    10&times;10 colour histogram. Yet it can score 64/64. Pick a test tile, trace the training example it
-    actually copied, flip that example&rsquo;s label, then slide the training crops away &mdash; keeping the
-    same test images fixed &mdash; and watch the &ldquo;skill&rdquo; disappear.</p>
+    <p class="eyebrow">An interactive counterfactual audit in data leakage</p>
+    <h1 id="heroTitle">
+      <span id="heroScoreLine">100% accuracy.</span><br>
+      Completely random labels.<br>
+      <span class="hero-question" id="heroQuestion">Can you find the leak?</span>
+    </h1>
+    <p class="lede">Every source image below was labelled by flipping a fair coin, and the 1-NN model only sees a
+    64-bin colour histogram. Remove one unrelated training example per query and the score stays intact; remove
+    the single example from the same source and the illusion collapses.</p>
+
+    <div class="hero-actions">
+      <button type="button" class="btn btn-primary" id="investigateBtn">Investigate the leak &rarr;</button>
+      <div class="preset-row" id="presetRow" role="group" aria-label="Guided scenarios"></div>
+    </div>
 
     <div class="stat-row">
       <div class="stat stat-main">
@@ -32,12 +46,12 @@
       <div class="stat">
         <span class="stat-label">Same-source neighbours</span>
         <span class="stat-value" id="statSameSource">—</span>
-        <span class="stat-detail">predictions whose nearest training crop came from the test tile&rsquo;s own source image</span>
+        <span class="stat-detail"><span id="statExpectedDetail">Expected (leakage + chance):</span> <strong id="statExpected">—</strong></span>
       </div>
-      <div class="stat">
-        <span class="stat-label">Expected (leakage + chance)</span>
-        <span class="stat-value" id="statExpected">—</span>
-        <span class="stat-detail" id="statExpectedDetail">0.5 + 0.5 &times; q (label-blind neighbours)</span>
+      <div class="stat stat-audit">
+        <span class="stat-label">After same-source exclusion</span>
+        <span class="stat-value" id="statExcluded">—</span>
+        <span class="stat-detail" id="statExcludedDetail">—</span>
       </div>
       <div class="stat">
         <span class="stat-label">Experiment state</span>
@@ -45,6 +59,20 @@
         <span class="stat-detail" id="statMeta">—</span>
         <span class="stat-notice" id="statNotice" role="status" aria-live="polite" hidden></span>
       </div>
+    </div>
+  </section>
+
+  <section class="panel audit-panel" id="auditPanel" tabindex="-1" aria-labelledby="auditHeading">
+    <div class="panel-head">
+      <h2 id="auditHeading">What happens when we remove one training example per query?</h2>
+      <p class="panel-sub">For every locked test tile, compare the full 128-row baseline against dropping one unrelated placebo row and dropping the row from the tile&rsquo;s own source image.</p>
+    </div>
+    <p class="flip-notice" id="auditFlipNote" role="status" aria-live="polite" hidden></p>
+    <div id="auditBars" class="audit-bars"></div>
+    <p id="auditSummary" class="audit-summary" aria-live="polite"></p>
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary" id="inspectAffectedBtn">Inspect affected predictions</button>
+      <button type="button" class="btn btn-ghost" id="openAttributionBtn">Highlight on attribution map</button>
     </div>
   </section>
 
@@ -74,16 +102,22 @@
     <section class="panel" aria-labelledby="gridHeading">
       <div class="panel-head">
         <h2 id="gridHeading">Test predictions</h2>
-        <p class="panel-sub">64 locked test tiles. <span class="kbd">&#8592;</span><span class="kbd">&#8594;</span><span class="kbd">&#8593;</span><span class="kbd">&#8595;</span> arrow keys move between tiles after clicking the grid.</p>
+        <div class="segmented view-toggle" id="gridViewTabs" role="group" aria-label="Grid view mode">
+          <button type="button" data-view="accuracy" aria-pressed="true">Prediction accuracy</button>
+          <button type="button" data-view="attribution" aria-pressed="false">Leakage attribution</button>
+        </div>
       </div>
+      <p class="panel-sub">64 locked test tiles. <span class="kbd">&#8592;</span><span class="kbd">&#8594;</span><span class="kbd">&#8593;</span><span class="kbd">&#8595;</span> arrow keys move between tiles after clicking the grid.</p>
+      <p class="flip-notice" id="gridAttributionNote" role="status" aria-live="polite" hidden></p>
       <div id="testGrid" class="test-grid" role="group" aria-label="64 test tiles"></div>
-      <div class="legend" aria-hidden="true">
+      <div class="legend" id="accuracyLegend" aria-hidden="true">
         <span><i class="swatch swatch-test"></i>Test tile</span>
         <span><i class="swatch swatch-train"></i>Training crop</span>
         <span><i class="swatch swatch-shared"></i>Shared pixels</span>
         <span><b class="ok">&#10003;</b> correct</span>
         <span><b class="bad">&#10007;</b> wrong</span>
       </div>
+      <div class="legend attribution-legend" id="attributionLegend" hidden></div>
       <form id="gotoForm" class="goto-form" novalidate>
         <label for="gotoInput">Go to test tile</label>
         <input id="gotoInput" type="text" inputmode="numeric" value="1" aria-describedby="gotoError">
@@ -119,6 +153,24 @@
 
       <canvas id="sourceCanvas" width="400" height="248" class="source-canvas" role="img" aria-label="Source image showing test and training windows"></canvas>
       <p class="source-caption" id="sourceCaption">—</p>
+
+      <div class="hist-block">
+        <h3 class="mini-heading">What the model actually sees: 64-bin colour histogram</h3>
+        <canvas id="histCanvas" width="384" height="84" class="hist-canvas" role="img" aria-label="64-bin colour histogram comparison between test crop and chosen training crop"></canvas>
+        <p class="source-caption" id="histCaption">—</p>
+      </div>
+
+      <div class="tile-audit-box" id="tileAuditBox">
+        <h3 class="mini-heading">Counterfactual exclusion (clean baseline)</h3>
+        <dl class="facts compact-facts" id="tileAuditList"></dl>
+        <div class="btn-row">
+          <button type="button" class="btn btn-small" id="toggleAltCropBtn" aria-expanded="false" aria-controls="altCropPanel">Show alternative crop</button>
+        </div>
+        <div id="altCropPanel" class="alt-crop-panel" hidden>
+          <canvas id="altCanvas" width="10" height="10" role="img" aria-label="Alternative training crop selected after same-source exclusion"></canvas>
+          <p class="source-caption" id="altCropCaption">—</p>
+        </div>
+      </div>
 
       <dl class="facts" id="factList"></dl>
 
@@ -160,22 +212,39 @@
     </aside>
   </div>
 
+  <section class="panel" id="reproPanel" aria-labelledby="reproHeading">
+    <div class="panel-head">
+      <h2 id="reproHeading">Reproduce 100 experiments live in your browser</h2>
+      <p class="panel-sub">100 seeds &middot; 6 conditions &middot; 38,400 test cases &middot; baseline, placebo exclusion and same-source exclusion (computed in a Web Worker).</p>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary" id="runBatchBtn">Run 100 experiments</button>
+      <button type="button" class="btn btn-ghost" id="cancelBatchBtn" disabled>Cancel</button>
+      <button type="button" class="btn btn-ghost" id="exportCsvBtn" disabled>Export CSV</button>
+    </div>
+    <div id="batchProgressWrap" class="batch-progress">
+      <progress id="batchProgress" max="100" value="0"></progress>
+      <span id="batchStatus" aria-live="polite">Idle — click &ldquo;Run 100 experiments&rdquo; to recompute all 38,400 predictions live.</span>
+    </div>
+    <p class="error" id="batchError" role="alert" hidden></p>
+    <canvas id="auditChartCanvas" width="720" height="300" class="chart-canvas" role="img" aria-label="100-seed counterfactual leakage audit chart comparing baseline, placebo and same-source exclusion"></canvas>
+    <div id="batchTableWrap" class="table-wrap" hidden></div>
+  </section>
+
   <section class="panel" aria-labelledby="evidenceHeading">
     <h2 id="evidenceHeading">Export &amp; verify evidence</h2>
-    <p class="panel-sub">An evidence file records the seeds, the condition, every crop window, neighbour, distance and
-    prediction. The replay tool regenerates the whole experiment from those seeds and compares every field &mdash;
-    it never trusts a stored score. Export the current screen, then verify it:</p>
+    <p class="panel-sub">An evidence file records the seeds, condition, crop windows, neighbours, distances, predictions and (on clean baselines) the counterfactual audit. The replay tool regenerates everything from the seeds and checks every field &mdash; schema v1 and v2 files are both supported.</p>
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="exportBtn">Export evidence (.json)</button>
       <button type="button" class="btn btn-ghost" id="importBtn">Verify an evidence file</button>
+      <button type="button" class="btn btn-ghost" id="tamperDemoBtn">Test a tampered copy</button>
       <input type="file" id="importInput" accept=".json,application/json" hidden>
     </div>
     <div id="importResult" class="import-result" aria-live="polite"></div>
 
     <details class="reference">
-      <summary>Reference results &mdash; 100 seeds (label round 1)</summary>
-      <p>Precomputed with <code>node scripts/run100.mjs</code> using seeds 1&ndash;100. These are <em>not</em> the
-      numbers above: the panels on this page always show the single experiment currently on screen.</p>
+      <summary>Precomputed reference tables &mdash; 100 seeds (label round 1)</summary>
+      <p>Precomputed with <code>node scripts/run100.mjs</code> and <code>node scripts/run-audit100.mjs</code> using seeds 1&ndash;100. These are <em>not</em> the live numbers above; use <em>Run 100 experiments</em> to reproduce them in your browser.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Condition</th><th>Correct / 6,400</th><th>Accuracy</th><th>Same-source neighbours / 6,400</th><th>Per-seed correct range (/64)</th></tr></thead>
@@ -189,8 +258,20 @@
           </tbody>
         </table>
       </div>
-      <p class="panel-sub">At 40% overlap, 4,000 of 6,400 predictions retrieved their own source and were all correct;
-      the remaining 2,400 split 1,176 / 2,400 &mdash; essentially chance. That decomposition is the mechanism.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Condition</th><th>Baseline / 6,400</th><th>Same-source excluded / 6,400</th><th>Placebo / 6,400</th><th>Changed</th><th>Drop (pp)</th></tr></thead>
+          <tbody>
+            <tr><td>80% overlap</td><td>6,400 (100%)</td><td>3,236 (50.56%)</td><td>6,400 (100%)</td><td>3,164</td><td>49.44</td></tr>
+            <tr><td>60% overlap</td><td>6,375 (99.61%)</td><td>3,218 (50.28%)</td><td>6,375 (99.61%)</td><td>3,157</td><td>49.33</td></tr>
+            <tr><td>40% overlap</td><td>5,176 (80.88%)</td><td>3,160 (49.38%)</td><td>5,181 (80.95%)</td><td>2,016</td><td>31.50</td></tr>
+            <tr><td>20% overlap</td><td>3,538 (55.28%)</td><td>3,155 (49.3%)</td><td>3,546 (55.41%)</td><td>383</td><td>5.98</td></tr>
+            <tr><td>Same source, 0% overlap</td><td>3,216 (50.25%)</td><td>3,187 (49.8%)</td><td>3,213 (50.2%)</td><td>29</td><td>0.45</td></tr>
+            <tr><td>Unseen regions</td><td>3,158 (49.34%)</td><td>3,158 (49.34%)</td><td>3,155 (49.3%)</td><td>0</td><td>0.00</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="panel-sub">At 80% overlap across 6,400 predictions, removing one unrelated placebo row leaves accuracy at 100%, while removing the same-source row drops it to 50.56% (3,164 predictions changed).</p>
     </details>
   </section>
 
@@ -200,12 +281,12 @@
       <li><strong>192 synthetic sources</strong> (20&times;10 pixels, values 0&ndash;63) are generated from the pixel seed. Each source gets an independent coin-flip label from a separate stream.</li>
       <li><strong>Test:</strong> the left 10&times;10 crop of sources 1&ndash;64, locked in every condition. <strong>Training:</strong> 64 fixed crops from sources 65&ndash;128, plus a second crop from each test source shifted by 2&ndash;10 pixels (80%&ndash;0% shared pixels) &mdash; or, for <em>Unseen regions</em>, crops from sources 129&ndash;192.</li>
       <li>The model sees only <strong>64-bin colour histograms</strong>. It predicts the label of the nearest training histogram (squared Euclidean distance, lowest index wins ties). Test labels are used afterwards, for scoring only &mdash; the prediction code has no parameter that could receive them.</li>
+      <li><strong>Counterfactual leakage audit:</strong> on the clean baseline, each query is re-predicted after excluding its own same-source training row and separately after excluding a deterministic different-source placebo row (<code>64 + ((testIndex + 1) % 64)</code>). Original indices and lowest-index tie-breaking are preserved.</li>
       <li><strong>Controls:</strong> at 0% overlap the two crops share no pixel but still come from the same source; <em>Unseen regions</em> removes the shared source entirely. Redrawing labels changes every answer while neighbour choices stay identical, proving the choice is made from pixels alone.</li>
     </ol>
     <p class="panel-sub"><strong>Limits:</strong> all imagery is synthetic and labels are pure noise by construction.
     This measures source reuse in a controlled setting &mdash; it makes no claim about accuracy on real satellite
-    imagery or other classifiers. Real neighbouring crops can genuinely resemble each other, which is exactly why
-    the separate unseen-source control matters.</p>
+    imagery or other classifiers. The deterministic placebo index assumes the fixed 64-test / 128-train layout.</p>
   </section>
 
   <footer>
