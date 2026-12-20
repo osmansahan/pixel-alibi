@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createExperiment } from "../src/experiment.mjs";
+import { createRealSatelliteExperiment } from "../src/real-satellite.mjs";
 import {
   affectedDisplay,
   ATTRIBUTION_META,
@@ -10,6 +11,7 @@ import {
   buildQuery,
   classifyAttribution,
   expectedAccuracy,
+  firstLeakingTestIndex,
   formatClearedFlipNotice,
   formatCount,
   formatPercent,
@@ -300,4 +302,19 @@ test("mode=satellite round-trips through URL query helpers and customizes heroCo
   assert.match(heroCopyForRun(r40, null, { mode: "satellite" }).questionLine, /Real Sentinel-2 imagery/);
   const r0Fake = { ...r40, conditionId: "overlap0", sameSourceCount: 14 };
   assert.match(heroCopyForRun(r0Fake, null, { mode: "satellite" }).questionLine, /Zero pixel overlap/);
+});
+
+test("firstLeakingTestIndex jumps straight to a changed same-source 0%-overlap Sentinel-2 tile", () => {
+  const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: 0 });
+  const res0 = satExp.run("overlap0");
+  const audit0 = runLeakageAudit(res0);
+  const idx = firstLeakingTestIndex(res0, audit0);
+  assert.equal(idx, 0);
+  const insp = buildInspectorModel(res0, idx);
+  assert.equal(insp.sameSourceChosen, true);
+  assert.equal(insp.sharedPixelsWithChosen, 0);
+  assert.equal(audit0.rows[idx].changed, true);
+
+  const unseen = satExp.run("unseen");
+  assert.equal(firstLeakingTestIndex(unseen, runLeakageAudit(unseen)), 0);
 });

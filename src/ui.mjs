@@ -550,3 +550,27 @@ export function nextChangedTestIndex(audit, currentIndex = -1) {
   }
   return null;
 }
+
+/**
+ * Return the first test index whose chosen neighbour comes from the same
+ * source and (when audit is provided) changed prediction under same-source
+ * exclusion. Falls back to the first same-source neighbour, then 0.
+ */
+export function firstLeakingTestIndex(result, audit = null) {
+  if (!result || !Array.isArray(result.test)) return 0;
+  if (audit && Array.isArray(audit.rows)) {
+    for (let i = 0; i < result.test.length; i++) {
+      const chosen = result.train[result.neighbours[i]];
+      if (chosen && chosen.sourceId === result.test[i].sourceId && audit.rows[i] && audit.rows[i].changed) {
+        return i;
+      }
+    }
+  }
+  for (let i = 0; i < result.test.length; i++) {
+    const chosen = result.train[result.neighbours[i]];
+    if (chosen && chosen.sourceId === result.test[i].sourceId) {
+      return i;
+    }
+  }
+  return 0;
+}

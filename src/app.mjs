@@ -46,6 +46,7 @@ import {
   buildInspectorModel,
   buildQuery,
   expectedAccuracy,
+  firstLeakingTestIndex,
   formatClearedFlipNotice,
   formatCount,
   formatPercent,
@@ -70,6 +71,7 @@ const els = {
   heroScoreLine: $("heroScoreLine"),
   heroQuestion: $("heroQuestion"),
   investigateBtn: $("investigateBtn"),
+  realZeroOverlapBtn: $("realZeroOverlapBtn"),
   presetRow: $("presetRow"),
   challengeAccA: $("challengeAccA"),
   challengeAccB: $("challengeAccB"),
@@ -92,6 +94,9 @@ const els = {
   statMeta: $("statMeta"),
   statNotice: $("statNotice"),
   realVsSynthCard: $("realVsSynthCard"),
+  realRoundCompare: $("realRoundCompare"),
+  inspectRealZeroBtn: $("inspectRealZeroBtn"),
+  realZeroOnlyBtn: $("realZeroOnlyBtn"),
   realVsSynthTableWrap: $("realVsSynthTableWrap"),
   auditPanel: $("auditPanel"),
   auditFlipNote: $("auditFlipNote"),
@@ -116,6 +121,7 @@ const els = {
   gotoInput: $("gotoInput"),
   gotoError: $("gotoError"),
   compareBars: $("compareBars"),
+  inspectorPanel: $("inspectorPanel"),
   inspectorTitle: $("inspectorTitle"),
   testCanvas: $("testCanvas"),
   trainCanvas: $("trainCanvas"),
@@ -354,6 +360,46 @@ function renderRealVsSynth() {
     cachedRealVsSynth = { real: real.rows, synth: synthRows };
   }
 
+  const activeRealRow = cachedRealVsSynth.real.find((r) => r.conditionId === state.conditionId);
+  if (activeRealRow && baselineResult && baselineAudit) {
+    const flipTag = state.flipTrainIndex !== null ? " · clean baseline" : "";
+    const singleBox = el("div", "round-compare-box");
+    singleBox.append(
+      el("span", "round-compare-label", `Active label round (Round ${experiment.labelRound + 1} · 64 tiles${flipTag})`),
+      el(
+        "strong",
+        "round-compare-value",
+        `Baseline ${formatPercent(baselineResult.correctCount, 64)} (${baselineResult.correctCount}/64) → Excluded ${formatPercent(baselineAudit.excludedCorrect, 64)} (${baselineAudit.excludedCorrect}/64)`,
+      ),
+      el(
+        "span",
+        "round-compare-meta",
+        `Placebo ${formatPercent(baselineAudit.placeboCorrect, 64)} (${baselineAudit.placeboCorrect}/64). One random coin-flip draw on 64 tiles fluctuates around the mean (±6.3 pp SD).`,
+      ),
+    );
+    const meanBox = el("div", "round-compare-box round-compare-box-mean");
+    meanBox.append(
+      el("span", "round-compare-label", "1,000 coin-flip rounds mean (same fixed crops)"),
+      el(
+        "strong",
+        "round-compare-value",
+        `Baseline ${activeRealRow.baselinePct}% → Excluded ${activeRealRow.excludedPct}%`,
+      ),
+      el(
+        "span",
+        "round-compare-meta",
+        `Placebo ${activeRealRow.placeboPct}% · -${activeRealRow.dropPP.toFixed(2)} pp drop · ${activeRealRow.sameSourceCount}/64 same-source neighbours. Crops and nearest neighbours stay identical across all 1,000 draws.`,
+      ),
+    );
+    els.realRoundCompare.replaceChildren(singleBox, meanBox);
+  }
+
+  els.realZeroOnlyBtn.hidden = state.conditionId === "overlap0";
+  els.inspectRealZeroBtn.textContent =
+    state.conditionId === "overlap0"
+      ? "Inspect next leaking 0%-overlap tile →"
+      : "Inspect leaking 0%-overlap tile →";
+
   const table = el("table", "live-table");
   const thead = el("thead");
   const hr = el("tr");
@@ -372,7 +418,7 @@ function renderRealVsSynth() {
   for (let i = 0; i < CONDITIONS.length; i++) {
     const s = cachedRealVsSynth.synth[i];
     const r = cachedRealVsSynth.real[i];
-    const tr = el("tr");
+    const tr = el("tr", r.conditionId === state.conditionId ? "is-active-row" : "");
     tr.append(
       el("td", "", r.label),
       el("td", "", `${s.baselinePct}%`),
@@ -419,7 +465,7 @@ function renderHero() {
     `${formatCount(currentResult.correctCount, 64)} correct` +
     (state.flipTrainIndex !== null
       ? ` after your flip (baseline ${baselineResult.correctCount} / 64)`
-      : "");
+      : ` · Round ${experiment.labelRound + 1} (64 tiles)`);
   els.statSameSource.textContent = formatCount(currentResult.sameSourceCount, 64);
   els.statExcluded.textContent = formatPercent(baselineAudit.excludedCorrect, baselineAudit.total);
   els.statExcludedDetail.textContent =
@@ -1167,6 +1213,51 @@ els.investigateBtn.addEventListener("click", () => {
   els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
   els.auditPanel.focus({ preventScroll: true });
 });
+
+els.realZeroOverlapBtn.addEventListener("click", () => {
+  const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: 0 });
+  const satRes = satExp.run("overlap0");
+  const satAudit = runLeakageAudit(satRes);
+  const leakingTile = firstLeakingTestIndex(satRes, satAudit);
+  loadExperiment({
+    mode: "satellite",
+    pixelSeed: 1,
+    labelRound: 0,
+    conditionId: "overlap0",
+    selectedTest: leakingTile,
+    flipTrainIndex: null,
+    view: "attribution",
+  });
+  renderAll();
+});
+
+els.inspectRealZeroBtn.addEventListener("click", () => {
+  if (state.mode !== "satellite" || state.conditionId !== "overlap0") {
+    const nextRound = state.mode === "satellite" ? experiment.labelRound : 0;
+    const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: nextRound });
+    const satRes = satExp.run("overlap0");
+    const satAudit = runLeakageAudit(satRes);
+    const leakingTile = firstLeakingTestIndex(satRes, satAudit);
+    loadExperiment({
+      mode: "satellite",
+      pixelSeed: 1,
+      labelRound: nextRound,
+      conditionId: "overlap0",
+      selectedTest: leakingTile,
+      flipTrainIndex: null,
+      view: "attribution",
+    });
+    renderAll();
+  } else {
+    const next =
+      nextChangedTestIndex(baselineAudit, state.selectedTest) ??
+      firstLeakingTestIndex(baselineResult, baselineAudit);
+    selectTest(next, { focus: true });
+  }
+  els.inspectorPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
+els.realZeroOnlyBtn.addEventListener("click", () => setCondition("overlap0"));
 
 for (const preset of GUIDED_PRESETS) {
   const btn = el("button", "btn preset-btn", preset.label);

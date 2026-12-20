@@ -53,6 +53,7 @@
 
     <div class="hero-actions">
       <button type="button" class="btn btn-primary" id="investigateBtn">Investigate the leak &rarr;</button>
+      <button type="button" class="btn btn-satellite" id="realZeroOverlapBtn">Real Sentinel-2: 0% overlap leak &rarr;</button>
       <div class="preset-row" id="presetRow" role="group" aria-label="Guided scenarios"></div>
     </div>
 
@@ -90,7 +91,7 @@
 
     <div class="stat-row">
       <div class="stat stat-main">
-        <span class="stat-label">Accuracy</span>
+        <span class="stat-label">Accuracy (this round)</span>
         <span class="stat-value" id="statAccuracy">—</span>
         <span class="stat-detail" id="statCorrect">—</span>
       </div>
@@ -100,7 +101,7 @@
         <span class="stat-detail"><span id="statExpectedDetail">Expected (leakage + chance):</span> <strong id="statExpected">—</strong></span>
       </div>
       <div class="stat stat-audit">
-        <span class="stat-label">After same-source exclusion</span>
+        <span class="stat-label">Excluded (this round)</span>
         <span class="stat-value" id="statExcluded">—</span>
         <span class="stat-detail" id="statExcludedDetail">—</span>
       </div>
@@ -117,6 +118,11 @@
     <div class="panel-head">
       <h2 id="realVsSynthHeading">Synthetic vs Real Sentinel-2 (1,000 coin-flip label rounds)</h2>
       <p class="panel-sub">Computed live on the 192 bundled Copernicus Sentinel-2 EuroSAT patches (MIT License). Notice the real-world twist: even at <strong>0% pixel overlap</strong>, neighbouring satellite crops stay correlated enough to leak above 50% — and collapse to chance only after same-source exclusion.</p>
+    </div>
+    <div class="round-compare-grid" id="realRoundCompare" aria-live="polite"></div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-satellite btn-small" id="inspectRealZeroBtn">Inspect leaking 0%-overlap tile &rarr;</button>
+      <button type="button" class="btn btn-small btn-ghost" id="realZeroOnlyBtn">Switch to 0% overlap</button>
     </div>
     <div class="table-wrap" id="realVsSynthTableWrap"></div>
   </section>
@@ -193,7 +199,7 @@
       <div id="compareBars" class="compare-bars"></div>
     </section>
 
-    <aside class="panel inspector" aria-labelledby="inspectorHeading">
+    <aside class="panel inspector" id="inspectorPanel" aria-labelledby="inspectorHeading">
       <div class="panel-head">
         <h2 id="inspectorHeading">Inspect a prediction</h2>
         <p class="panel-sub" id="inspectorTitle">—</p>
