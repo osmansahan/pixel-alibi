@@ -4,6 +4,88 @@
 import { intersectionPixels } from "./geometry.mjs";
 import { MAX_SEED, MAX_LABEL_ROUND } from "./generate.mjs";
 import { CONDITIONS, TEST_COUNT, TRAIN_COUNT } from "./split.mjs";
+import { histogram, squaredDistance } from "./predict.mjs";
+export { classifyAttribution, ATTRIBUTION_CLASSES } from "./audit.mjs";
+
+export const GRID_VIEWS = Object.freeze(["accuracy", "attribution"]);
+
+export const ATTRIBUTION_META = Object.freeze({
+  dependent: Object.freeze({
+    id: "dependent",
+    label: "Dependent on same source",
+    shortLabel: "Dependent",
+    badge: "Δ",
+    color: "#7c3aed",
+    description: "Chose a crop from the test tile's own source, and the prediction changed when that source was excluded.",
+  }),
+  retained: Object.freeze({
+    id: "retained",
+    label: "Same-source, retained by chance",
+    shortLabel: "Retained",
+    badge: "=",
+    color: "#1d4ed8",
+    description: "Chose a crop from the test tile's own source, and the replacement neighbour happened to carry the same label.",
+  }),
+  "other-correct": Object.freeze({
+    id: "other-correct",
+    label: "Different-source, correct",
+    shortLabel: "Other correct",
+    badge: "✓",
+    color: "#047857",
+    description: "Chose a crop from a different source and guessed the coin-flip label correctly.",
+  }),
+  incorrect: Object.freeze({
+    id: "incorrect",
+    label: "Wrong prediction",
+    shortLabel: "Incorrect",
+    badge: "✗",
+    color: "#b91c1c",
+    description: "Chose a crop from a different source and guessed the coin-flip label incorrectly.",
+  }),
+});
+
+export const GUIDED_PRESETS = Object.freeze([
+  Object.freeze({
+    id: "leak80",
+    label: "1. 100% leak (80%)",
+    pixelSeed: 1,
+    labelRound: 0,
+    conditionId: "overlap80",
+    selectedTest: 0,
+    flipTrainIndex: null,
+    view: "attribution",
+  }),
+  Object.freeze({
+    id: "ripple40",
+    label: "2. 3-tile ripple (40%, flip #1)",
+    pixelSeed: 1,
+    labelRound: 0,
+    conditionId: "overlap40",
+    selectedTest: 0,
+    flipTrainIndex: 0,
+    view: "accuracy",
+  }),
+  Object.freeze({
+    id: "unused",
+    label: "3. Zero-effect unused row",
+    pixelSeed: 1,
+    labelRound: 0,
+    conditionId: "overlap40",
+    selectedTest: 0,
+    flipUnused: true,
+    view: "accuracy",
+  }),
+  Object.freeze({
+    id: "collapse",
+    label: "4. Full collapse (Unseen)",
+    pixelSeed: 1,
+    labelRound: 0,
+    conditionId: "unseen",
+    selectedTest: 0,
+    flipTrainIndex: null,
+    view: "accuracy",
+  }),
+]);
 
 export const SOURCE_CANVAS_WIDTH = 400;
 export const SOURCE_CANVAS_HEIGHT = 248;
@@ -215,12 +297,17 @@ export function parseQuery(search) {
     if (flip >= 1 && flip <= TRAIN_COUNT) out.flipTrainIndex = flip - 1;
   }
 
+  const viewText = params.get("view");
+  if (viewText === "attribution") {
+    out.view = "attribution";
+  }
+
   return Object.freeze(out);
 }
 
 /**
  * Canonical query string for an experiment state. Defaults (seed 1, round 1,
- * overlap80, tile 1, no flip) are omitted so the bare URL stays clean.
+ * overlap80, tile 1, no flip, accuracy view) are omitted so the bare URL stays clean.
  */
 export function buildQuery({
   pixelSeed = 1,
@@ -228,6 +315,7 @@ export function buildQuery({
   conditionId = "overlap80",
   selectedTest = 0,
   flipTrainIndex = null,
+  view = "accuracy",
 } = {}) {
   const params = new URLSearchParams();
   if (pixelSeed !== 1) params.set("seed", String(pixelSeed));
@@ -237,6 +325,130 @@ export function buildQuery({
   if (flipTrainIndex !== null && flipTrainIndex !== undefined) {
     params.set("flip", String(flipTrainIndex + 1));
   }
+  if (view === "attribution") params.set("view", "attribution");
   const query = params.toString();
   return query ? `?${query}` : "";
+}
+
+/**
+ * Dynamic, scientifically accurate hero headline derived strictly from the
+ * running experiment result (never hardcoded).
+ */
+export function heroCopyForRun(result, audit = null) {
+  const pct = formatPercent(result.correctCount, result.test.length);
+  if (result.flipTrainIndex !== null) {
+    return Object.freeze({
+      scoreLine: `${pct} accuracy (1 flip applied).`,
+      questionLine: `Only predictions copying train #${result.flipTrainIndex + 1} moved.`,
+    });
+  }
+  let questionLine;
+  if (result.conditionId === "unseen") {
+    questionLine = "No shared sources — back to chance.";
+  } else if (result.sameSourceCount >= 50) {
+    questionLine = "Can you find the leak?";
+  } else if (result.sameSourceCount > 0) {
+    questionLine = "Partial overlap still leaks — see how much.";
+  } else {
+    questionLine = "No overlapping pixels — accuracy collapses to chance.";
+  }
+  return Object.freeze({
+    scoreLine: `${pct} accuracy.`,
+    questionLine,
+    excludedNote: audit
+      ? `${formatPercent(audit.excludedCorrect, audit.total)} after same-source exclusion`
+      : null,
+  });
+}
+
+/** 64-bin colour histogram comparison model for the inspector chart. */
+export function histogramChartModel(testPixels, trainPixels) {
+  const testHist = histogram(testPixels);
+  const trainHist = histogram(trainPixels);
+  let maxBin = 1;
+  for (let i = 0; i < testHist.length; i++) {
+    if (testHist[i] > maxBin) maxBin = testHist[i];
+    if (trainHist[i] > maxBin) maxBin = trainHist[i];
+  }
+  return Object.freeze({
+    bins: testHist.length,
+    testHist,
+    trainHist,
+    maxBin,
+    distance: squaredDistance(testHist, trainHist),
+  });
+}
+
+/**
+ * Pure geometry for the 100-seed counterfactual audit chart.
+ * Plots overlap80..overlap0 left-to-right across the main band and separates
+ * `unseen` to the right of a vertical divider line.
+ */
+export function auditChartLayout(width = 720, height = 300) {
+  const pad = Object.freeze({ left: 54, right: 24, top: 28, bottom: 52 });
+  const plotLeft = pad.left;
+  const plotRight = width - pad.right;
+  const plotTop = pad.top;
+  const plotBottom = height - pad.bottom;
+  const plotWidth = plotRight - plotLeft;
+  const plotHeight = plotBottom - plotTop;
+
+  const overlapConditionIds = Object.freeze([
+    "overlap80",
+    "overlap60",
+    "overlap40",
+    "overlap20",
+    "overlap0",
+  ]);
+  const overlapStart = plotLeft + plotWidth * 0.05;
+  const overlapEnd = plotLeft + plotWidth * 0.74;
+  const dividerX = plotLeft + plotWidth * 0.81;
+  const unseenX = plotLeft + plotWidth * 0.91;
+
+  function xForCondition(conditionId) {
+    if (conditionId === "unseen") return unseenX;
+    const idx = overlapConditionIds.indexOf(conditionId);
+    if (idx === -1) throw new RangeError(`Unknown conditionId for chart: ${conditionId}`);
+    if (overlapConditionIds.length === 1) return overlapStart;
+    return overlapStart + (idx / (overlapConditionIds.length - 1)) * (overlapEnd - overlapStart);
+  }
+
+  function yForPct(pct) {
+    const clamped = Math.max(0, Math.min(100, pct));
+    const minY = 30;
+    const maxY = 100;
+    const norm = Math.max(0, Math.min(1, (clamped - minY) / (maxY - minY)));
+    return plotBottom - norm * plotHeight;
+  }
+
+  return Object.freeze({
+    width,
+    height,
+    plotLeft,
+    plotRight,
+    plotTop,
+    plotBottom,
+    plotWidth,
+    plotHeight,
+    dividerX,
+    unseenX,
+    overlapConditionIds,
+    unseenConditionId: "unseen",
+    xForCondition,
+    yForPct,
+  });
+}
+
+/**
+ * Return the next test index whose prediction changed under same-source
+ * exclusion (wrapping around), or null if no predictions changed.
+ */
+export function nextChangedTestIndex(audit, currentIndex = -1) {
+  if (!audit || !Array.isArray(audit.rows) || audit.changedCount === 0) return null;
+  const total = audit.rows.length;
+  for (let step = 1; step <= total; step++) {
+    const idx = (Math.max(-1, currentIndex) + step) % total;
+    if (audit.rows[idx].changed) return idx;
+  }
+  return null;
 }

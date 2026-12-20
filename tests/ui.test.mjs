@@ -3,12 +3,19 @@ import assert from "node:assert/strict";
 import { createExperiment } from "../src/experiment.mjs";
 import {
   affectedDisplay,
+  ATTRIBUTION_META,
+  auditChartLayout,
   buildInspectorModel,
   buildQuery,
+  classifyAttribution,
   expectedAccuracy,
   formatClearedFlipNotice,
   formatCount,
   formatPercent,
+  GUIDED_PRESETS,
+  heroCopyForRun,
+  histogramChartModel,
+  nextChangedTestIndex,
   parseQuery,
   pickUnusedTrainRow,
   SOURCE_CANVAS_HEIGHT,
@@ -17,6 +24,8 @@ import {
   validateSeedInput,
   validateTrainRowInput,
 } from "../src/ui.mjs";
+import { runLeakageAudit } from "../src/audit.mjs";
+import { squaredDistance } from "../src/predict.mjs";
 
 test("seed input validation covers empty, negative, fractional and overflowing text", () => {
   assert.equal(validateSeedInput("").ok, false);
@@ -173,4 +182,84 @@ test("formatClearedFlipNotice formats valid flips and ignores empty state", () =
   assert.equal(formatClearedFlipNotice(null, "switching condition"), null);
   assert.equal(formatClearedFlipNotice(128, "switching condition"), null);
   assert.equal(formatClearedFlipNotice(0, ""), null);
+});
+
+test("classifyAttribution and ATTRIBUTION_META cover all four classes", () => {
+  assert.equal(classifyAttribution({ changed: true, originalCorrect: true }, true), "dependent");
+  assert.equal(classifyAttribution({ changed: false, originalCorrect: true }, true), "retained");
+  assert.equal(classifyAttribution({ changed: false, originalCorrect: true }, false), "other-correct");
+  assert.equal(classifyAttribution({ changed: false, originalCorrect: false }, false), "incorrect");
+  for (const key of ["dependent", "retained", "other-correct", "incorrect"]) {
+    assert.ok(ATTRIBUTION_META[key].badge.length > 0);
+    assert.ok(ATTRIBUTION_META[key].color.startsWith("#"));
+    assert.ok(ATTRIBUTION_META[key].label.length > 0);
+  }
+  assert.equal(GUIDED_PRESETS.length, 4);
+});
+
+test("heroCopyForRun reflects baseline, partial, unseen and flipped states honestly", () => {
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const r80 = exp.run("overlap80");
+  const a80 = runLeakageAudit(r80);
+  const h80 = heroCopyForRun(r80, a80);
+  assert.equal(h80.scoreLine, "100% accuracy.");
+  assert.equal(h80.questionLine, "Can you find the leak?");
+  assert.equal(h80.excludedNote, "54.69% after same-source exclusion");
+
+  const r40 = exp.run("overlap40");
+  assert.equal(heroCopyForRun(r40).questionLine, "Partial overlap still leaks — see how much.");
+
+  const rUnseen = exp.run("unseen");
+  assert.equal(heroCopyForRun(rUnseen).questionLine, "No shared sources — back to chance.");
+
+  const rFlip = exp.run("overlap40", { flipTrainIndex: 0 });
+  const hFlip = heroCopyForRun(rFlip);
+  assert.match(hFlip.scoreLine, /1 flip applied/);
+  assert.equal(hFlip.questionLine, "Only predictions copying train #1 moved.");
+});
+
+test("histogramChartModel computes 64-bin histograms matching squaredDistance", () => {
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const r = exp.run("overlap40");
+  const model = histogramChartModel(r.test[0].pixels, r.train[r.neighbours[0]].pixels);
+  assert.equal(model.bins, 64);
+  assert.equal(model.distance, r.distances[0]);
+  assert.equal(model.distance, squaredDistance(model.testHist, model.trainHist));
+  assert.ok(model.maxBin >= 1);
+});
+
+test("auditChartLayout stays inside canvas bounds and isolates unseen past the divider", () => {
+  const layout = auditChartLayout(720, 300);
+  const xs = layout.overlapConditionIds.map((id) => layout.xForCondition(id));
+  for (let i = 1; i < xs.length; i++) {
+    assert.ok(xs[i] > xs[i - 1], "overlap conditions progress left to right");
+  }
+  assert.ok(xs[0] >= layout.plotLeft && xs[xs.length - 1] < layout.dividerX);
+  assert.ok(layout.xForCondition("unseen") > layout.dividerX);
+  assert.ok(layout.xForCondition("unseen") <= layout.plotRight);
+  assert.equal(layout.yForPct(100), layout.plotTop);
+  assert.equal(layout.yForPct(30), layout.plotBottom);
+  assert.ok(layout.yForPct(50) > layout.plotTop && layout.yForPct(50) < layout.plotBottom);
+  assert.throws(() => layout.xForCondition("nope"), /conditionId/);
+});
+
+test("nextChangedTestIndex cycles through changed predictions and returns null when none changed", () => {
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const a80 = runLeakageAudit(exp.run("overlap80"));
+  const first = nextChangedTestIndex(a80, -1);
+  assert.ok(Number.isInteger(first) && a80.rows[first].changed);
+  const second = nextChangedTestIndex(a80, first);
+  assert.ok(Number.isInteger(second) && a80.rows[second].changed && second !== first);
+  const lastChanged = [...a80.rows].reverse().find((r) => r.changed).testIndex;
+  assert.equal(nextChangedTestIndex(a80, lastChanged), first, "wraps back to the first changed tile");
+
+  const aUnseen = runLeakageAudit(exp.run("unseen"));
+  assert.equal(nextChangedTestIndex(aUnseen, 0), null);
+});
+
+test("parseQuery and buildQuery round-trip view=attribution while omitting default accuracy", () => {
+  assert.equal(buildQuery({ view: "accuracy" }), "");
+  assert.equal(buildQuery({ view: "attribution" }), "?view=attribution");
+  assert.deepEqual({ ...parseQuery("?seed=3&view=attribution") }, { seed: 3, view: "attribution" });
+  assert.deepEqual({ ...parseQuery("?seed=3&view=invalid") }, { seed: 3 });
 });
