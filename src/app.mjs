@@ -1324,6 +1324,7 @@ els.labModeTabs.querySelectorAll("button").forEach((btn) => {
 
 async function handleCustomImageFile(file) {
   if (!file) return;
+  const token = ++customImageLoadToken;
   const hasSupportedType =
     /^image\/(png|jpeg|webp)$/i.test(file.type || "") ||
     (!file.type && /\.(png|jpe?g|webp)$/i.test(file.name || ""));
@@ -1335,7 +1336,6 @@ async function handleCustomImageFile(file) {
     els.customImageStatus.textContent = `Image is ${(file.size / (1024 * 1024)).toFixed(1)} MB, exceeding the 25 MB browser limit.`;
     return;
   }
-  const token = ++customImageLoadToken;
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
@@ -1348,10 +1348,14 @@ async function handleCustomImageFile(file) {
     if (!img.width || !img.height || img.width <= 0 || img.height <= 0) {
       throw new Error("Image has invalid dimensions.");
     }
+    if (img.width < 80 || img.height < 40) {
+      throw new RangeError("Image must be at least 80×40 pixels.");
+    }
     const maxDim = 960;
-    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-    const w = Math.max(1, Math.round(img.width * scale));
-    const h = Math.max(1, Math.round(img.height * scale));
+    const minScale = Math.max(80 / img.width, 40 / img.height);
+    const scale = Math.min(1, Math.max(minScale, maxDim / Math.max(img.width, img.height)));
+    const w = Math.min(4096, Math.max(80, Math.round(img.width * scale)));
+    const h = Math.min(4096, Math.max(40, Math.round(img.height * scale)));
     const canvas = document.createElement("canvas");
     canvas.width = w;
     canvas.height = h;
@@ -1364,6 +1368,8 @@ async function handleCustomImageFile(file) {
     customSources = sliced;
     customImageRev += 1;
     customImageName = file.name;
+    importFileToken += 1;
+    els.importResult.replaceChildren();
     state.mode = "custom";
     experiment = createExperimentFromPixels({
       sourcesPixels: customSources,
