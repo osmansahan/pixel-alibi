@@ -27,10 +27,11 @@ import {
 import {
   buildEvidence,
   DEFAULT_MAX_BYTES,
-  EVIDENCE_V2_SCHEMA_VERSION,
+  EVIDENCE_V3_SCHEMA_VERSION,
   parseEvidenceText,
   replayEvidence,
 } from "./evidence.mjs";
+import { createLabPanels } from "./lab-panels.mjs";
 import {
   drawAuditChart,
   drawCrop,
@@ -42,7 +43,6 @@ import {
   affectedDisplay,
   ATTRIBUTION_CLASSES,
   ATTRIBUTION_META,
-  buildBlindChallengeModel,
   buildInspectorModel,
   buildQuery,
   expectedAccuracy,
@@ -77,11 +77,13 @@ const els = {
   challengeAccB: $("challengeAccB"),
   trustModelABtn: $("trustModelABtn"),
   trustModelBBtn: $("trustModelBBtn"),
+  trustModelCBtn: $("trustModelCBtn"),
   trustNeitherBtn: $("trustNeitherBtn"),
   challengeReveal: $("challengeReveal"),
   challengeRevealText: $("challengeRevealText"),
   inspectModelABtn: $("inspectModelABtn"),
   inspectModelBBtn: $("inspectModelBBtn"),
+  inspectModelCBtn: $("inspectModelCBtn"),
   resetChallengeBtn: $("resetChallengeBtn"),
   statAccuracy: $("statAccuracy"),
   statCorrect: $("statCorrect"),
@@ -190,6 +192,7 @@ const els = {
 
 const state = {
   mode: "synthetic", // "synthetic" | "satellite" | "custom"
+  stage: "explore", // "explore" | "investigate" | "repair" | "all"
   conditionId: "overlap80",
   selectedTest: 0,
   gridView: "accuracy",
@@ -318,19 +321,19 @@ function renderModeChrome() {
   const applySeedBtn = els.seedForm.querySelector('button[type="submit"]');
   if (applySeedBtn) applySeedBtn.disabled = !isSynth;
 
-  els.exportBtn.disabled = !isSynth;
-  els.tamperDemoBtn.disabled = !isSynth;
-  els.evidenceModeNote.hidden = isSynth;
-  els.evidenceModeNote.textContent = isSynth
-    ? ""
-    : "Seed-replay evidence export (schema v1/v2) applies to deterministic Synthetic Lab runs. Switch back to Synthetic Lab to export or test a tampered evidence copy.";
+  els.exportBtn.disabled = false;
+  els.tamperDemoBtn.disabled = false;
+  els.evidenceModeNote.hidden = !isCustom;
+  els.evidenceModeNote.textContent = isCustom
+    ? "Custom-image Evidence V3 stores only a pixel digest (never your private photo bytes). Re-select the same local image when verifying."
+    : "";
 
   if (isSynth) {
     els.labModeBanner.textContent =
-      "Deterministic synthetic imagery (192 × 20×10 sources, pure coin-flip labels). Supports full V1/V2 seed-replay evidence files and 100-seed reproduction.";
+      "Deterministic synthetic imagery (192 × 20×10 sources, pure coin-flip labels). Supports V1/V2/V3 replayable evidence and 100-seed reproduction.";
   } else if (isSat) {
     els.labModeBanner.textContent =
-      `${REAL_SATELLITE_META.sourceCount} real ${REAL_SATELLITE_META.dataset} patches · ${REAL_SATELLITE_META.license} · Quantizer: ${REAL_SATELLITE_META.quantizer}. Original land-cover labels are never passed to the model; only coin-flip labels are predicted.`;
+      `${REAL_SATELLITE_META.sourceCount} real ${REAL_SATELLITE_META.dataset} patches · ${REAL_SATELLITE_META.license} · Quantizer: ${REAL_SATELLITE_META.quantizer}. Offline V3 evidence replay supported; coin-flip labels are separate from the 10-class land-cover experiment.`;
   } else {
     els.labModeBanner.textContent = customImageName
       ? `Showing "${customImageName}" sliced into 192 non-overlapping regional strips (processed locally in your browser; never uploaded). Regions from a single photo are not independent scenes.`
@@ -435,23 +438,7 @@ function renderRealVsSynth() {
 }
 
 function renderChallenge() {
-  const model = buildBlindChallengeModel(
-    getCachedBaseline("overlap80"),
-    getCachedBaseline("unseen"),
-  );
-  els.challengeAccA.textContent = model.modelA.accuracy;
-  els.challengeAccB.textContent = model.modelB.accuracy;
-  els.trustModelABtn.setAttribute("aria-pressed", String(state.challengeChoice === "A"));
-  els.trustModelBBtn.setAttribute("aria-pressed", String(state.challengeChoice === "B"));
-  els.trustNeitherBtn.setAttribute("aria-pressed", String(state.challengeChoice === "neither"));
-
-  if (state.challengeChoice === null) {
-    els.challengeReveal.hidden = true;
-    els.challengeRevealText.textContent = "";
-  } else {
-    els.challengeReveal.hidden = false;
-    els.challengeRevealText.textContent = model.revealForChoice(state.challengeChoice);
-  }
+  // Handled jointly by labPanels (3-model Detective Challenge + legacy IDs).
 }
 
 function renderHero() {
@@ -960,7 +947,36 @@ function renderAll() {
   highlightAffected();
   renderInspector();
   renderRandomization();
+  const modeLabel =
+    state.mode === "satellite"
+      ? "Sentinel-2"
+      : state.mode === "custom"
+        ? "Custom image"
+        : `Seed ${experiment.pixelSeed}`;
+  labPanels.update({
+    mode: state.mode,
+    modeLabel,
+    stage: state.stage,
+    conditionId: state.conditionId,
+    pixelSeed: experiment.pixelSeed,
+    labelRound: experiment.labelRound,
+    selectedTest: state.selectedTest,
+    flipTrainIndex: state.flipTrainIndex,
+    challengeChoice: state.challengeChoice,
+    baselineResult,
+    baselineAudit,
+    overlap80Result: getCachedBaseline("overlap80"),
+    overlap40Result: getCachedBaseline("overlap40"),
+    overlap0Result: getCachedBaseline("overlap0"),
+    unseenResult: getCachedBaseline("unseen"),
+  });
   syncUrl();
+}
+
+function setStage(nextStage) {
+  if (!["explore", "investigate", "repair", "all"].includes(nextStage)) return;
+  state.stage = nextStage;
+  renderAll();
 }
 
 function switchMode(nextMode) {
@@ -1078,6 +1094,7 @@ function applyPreset(preset) {
     flipTrainIndex,
     view: preset.view ?? "accuracy",
   });
+  state.stage = "investigate";
   renderAll();
 }
 
@@ -1091,6 +1108,7 @@ function syncUrl() {
     selectedTest: state.selectedTest,
     flipTrainIndex: state.flipTrainIndex,
     view: state.gridView,
+    stage: state.stage,
   });
   const { pathname, search, hash } = window.location;
   const next = `${pathname}${query}${hash}`;
@@ -1190,26 +1208,42 @@ els.customImageDropZone.addEventListener("drop", (e) => {
   if (file) handleCustomImageFile(file);
 });
 
-// ---- Blind Leakage Challenge ---------------------------------------------
+// ---- Blind / 3-Model Detective Challenge ---------------------------------
 function setChallengeChoice(choice) {
   state.challengeChoice = choice;
-  renderChallenge();
+  renderAll();
 }
 els.trustModelABtn.addEventListener("click", () => setChallengeChoice("A"));
 els.trustModelBBtn.addEventListener("click", () => setChallengeChoice("B"));
+els.trustModelCBtn.addEventListener("click", () => setChallengeChoice("C"));
 els.trustNeitherBtn.addEventListener("click", () => setChallengeChoice("neither"));
-els.resetChallengeBtn.addEventListener("click", () => setChallengeChoice(null));
+els.resetChallengeBtn.addEventListener("click", () => {
+  labPanels.resetDetective();
+  setChallengeChoice(null);
+});
 els.inspectModelABtn.addEventListener("click", () => {
+  labPanels.markDetectiveStep("sources");
+  state.stage = "investigate";
   setCondition("overlap80");
   els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 els.inspectModelBBtn.addEventListener("click", () => {
+  labPanels.markDetectiveStep("sources");
+  state.stage = "investigate";
+  setCondition(state.mode === "satellite" ? "overlap0" : "overlap40");
+  els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+els.inspectModelCBtn.addEventListener("click", () => {
+  labPanels.markDetectiveStep("sources");
+  state.stage = "investigate";
   setCondition("unseen");
   els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
 // ---- Guided presets & hero CTA -------------------------------------------
 els.investigateBtn.addEventListener("click", () => {
+  state.stage = "investigate";
+  renderAll();
   els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
   els.auditPanel.focus({ preventScroll: true });
 });
@@ -1228,6 +1262,7 @@ els.realZeroOverlapBtn.addEventListener("click", () => {
     flipTrainIndex: null,
     view: "attribution",
   });
+  state.stage = "explore";
   renderAll();
 });
 
@@ -1247,13 +1282,17 @@ els.inspectRealZeroBtn.addEventListener("click", () => {
       flipTrainIndex: null,
       view: "attribution",
     });
+    state.stage = "investigate";
     renderAll();
   } else {
+    state.stage = "investigate";
+    renderAll();
     const next =
       nextChangedTestIndex(baselineAudit, state.selectedTest) ??
       firstLeakingTestIndex(baselineResult, baselineAudit);
     selectTest(next, { focus: true });
   }
+  labPanels.markDetectiveStep("inspect");
   els.inspectorPanel.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
@@ -1269,11 +1308,13 @@ for (const preset of GUIDED_PRESETS) {
 
 // ---- Audit panel buttons -------------------------------------------------
 els.inspectAffectedBtn.addEventListener("click", () => {
+  labPanels.markDetectiveStep("exclude");
   const next = nextChangedTestIndex(baselineAudit, state.selectedTest);
   if (next !== null) selectTest(next, { focus: true });
 });
 
 els.openAttributionBtn.addEventListener("click", () => {
+  labPanels.markDetectiveStep("exclude");
   setGridView("attribution");
   els.testGrid.scrollIntoView({ behavior: "smooth", block: "center" });
 });
@@ -1445,6 +1486,7 @@ els.flipApplyBtn.addEventListener("click", () => {
   state.pendingTrainIndex = null;
   state.clearedFlipNotice = null;
   currentResult = trial.after;
+  labPanels.markDetectiveStep("flip");
   renderAll();
   els.undoFlipBtn.focus();
 });
@@ -1605,40 +1647,59 @@ els.exportCsvBtn.addEventListener("click", () => {
   );
 });
 
-// ---- Export / verify / tamper demo / share link --------------------------
+// ---- Export / verify / tamper demo / share link (Protocol V1/V2/V3) ------
 function currentEvidenceObject() {
+  const boot = labPanels.getLatestBootstrapFor({
+    mode: state.mode,
+    pixelSeed: experiment.pixelSeed,
+    labelRound: experiment.labelRound,
+    conditionId: state.conditionId,
+  });
+  const stats = boot
+    ? {
+        bootstrapReplicates: boot.replicates,
+        bootstrapSeed: boot.seed,
+        dropCiLowPP: boot.dropPP.ciLow,
+        dropCiHighPP: boot.dropPP.ciHigh,
+      }
+    : null;
   return buildEvidence(experiment, currentResult, {
     forecast: state.flipOutcome ? state.flipOutcome.forecast : null,
     actualChanged: state.flipOutcome ? state.flipOutcome.actualChanged : null,
     audit: state.flipTrainIndex === null ? baselineAudit : null,
-    schemaVersion: EVIDENCE_V2_SCHEMA_VERSION,
+    schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
+    datasetMode: state.mode,
+    labelMode: "coin-flip",
+    stats,
   });
 }
 
 els.exportBtn.addEventListener("click", () => {
-  if (!currentResult || state.mode !== "synthetic") return;
+  if (!currentResult) return;
   const evidence = currentEvidenceObject();
   downloadBlob(
     JSON.stringify(evidence, null, 2),
     "application/json",
-    `pixel-alibi-v2-seed${evidence.pixelSeed}-round${evidence.labelRound + 1}-${evidence.conditionId}` +
+    `pixel-alibi-v3-${evidence.datasetMode}-seed${evidence.pixelSeed}-round${evidence.labelRound + 1}-${evidence.conditionId}` +
       (evidence.flippedTrainIndex !== null ? `-flip${evidence.flippedTrainIndex + 1}` : "") +
       ".json",
   );
 });
 
 els.tamperDemoBtn.addEventListener("click", () => {
-  if (!currentResult || state.mode !== "synthetic") return;
+  if (!currentResult) return;
   const tampered = JSON.parse(JSON.stringify(currentEvidenceObject()));
   let description;
-  if (tampered.schemaVersion === EVIDENCE_V2_SCHEMA_VERSION && tampered.audit !== null) {
+  if (tampered.audit !== null) {
     tampered.audit.excludedNeighbours[0] = (tampered.audit.excludedNeighbours[0] + 1) % 128;
     description = "Tampered in-memory copy (altered audit.excludedNeighbours[0]).";
   } else {
     tampered.predictions[5] = 1 - tampered.predictions[5];
     description = "Tampered in-memory copy (flipped predictions[5]).";
   }
-  const outcome = replayEvidence(tampered);
+  const outcome = replayEvidence(tampered, {
+    customSources: state.mode === "custom" ? customSources : null,
+  });
   if (!outcome.ok) {
     const where = outcome.index !== undefined ? ` at index ${outcome.index}` : "";
     const detail =
@@ -1696,8 +1757,16 @@ els.importInput.addEventListener("change", async () => {
     return;
   }
 
-  const outcome = replayEvidence(evidence);
+  const outcome = replayEvidence(evidence, {
+    customSources: evidence.datasetMode === "custom" ? customSources : null,
+  });
   if (!outcome.ok) {
+    if (outcome.needsCustomImage) {
+      showFailure(
+        `Custom-image V3 evidence requires loading the original local image first (expected digest ${outcome.expectedDigest}).`,
+      );
+      return;
+    }
     const where = outcome.index !== undefined ? ` at index ${outcome.index}` : "";
     const detail =
       outcome.message ??
@@ -1706,36 +1775,47 @@ els.importInput.addEventListener("change", async () => {
     return;
   }
 
-  const loadBtn = el("button", "btn", "Load this verified experiment");
-  loadBtn.type = "button";
-  loadBtn.addEventListener("click", () => {
-    loadExperiment({
-      mode: "synthetic",
-      pixelSeed: evidence.pixelSeed,
-      labelRound: evidence.labelRound,
-      conditionId: evidence.conditionId,
-      selectedTest: 0,
-      flipTrainIndex: evidence.flippedTrainIndex,
-    });
-    renderAll();
-    renderImportStatus("pass", "Loaded.", [
-      document.createTextNode(
-        `Showing seed ${evidence.pixelSeed}, label round ${evidence.labelRound + 1}` +
-          (evidence.flippedTrainIndex !== null ? `, with train #${evidence.flippedTrainIndex + 1} flipped.` : "."),
-      ),
-    ]);
-  });
-
+  const canLoadInteractive =
+    !(evidence.schemaVersion === 3 && (evidence.labelMode === "eurosat-landcover" || evidence.datasetMode === "custom"));
+  const targetMode =
+    evidence.schemaVersion === 3 && evidence.datasetMode === "satellite" ? "satellite" : "synthetic";
+  const nodes = [];
+  const modeTag = evidence.schemaVersion === 3 ? ` (${evidence.datasetMode}/${evidence.labelMode})` : "";
   const auditNote = outcome.summary.auditSummary
     ? ` Audit: ${outcome.summary.auditSummary.baselineCorrect}→${outcome.summary.auditSummary.excludedCorrect}/64 excluded.`
     : "";
-  renderImportStatus("pass", "Verification passed.", [
+  const statsNote = outcome.summary.statsSummary
+    ? ` Drop 95% CI: [${outcome.summary.statsSummary.dropCiLowPP}, ${outcome.summary.statsSummary.dropCiHighPP}] pp.`
+    : "";
+  nodes.push(
     document.createTextNode(
-      `Schema v${outcome.summary.schemaVersion} replays exactly: seed ${outcome.summary.pixelSeed}, label round ${outcome.summary.labelRound + 1}, ` +
-        `${outcome.summary.correctCount} / 64 correct.${auditNote} `,
+      `Schema v${outcome.summary.schemaVersion}${modeTag} replays exactly: seed ${outcome.summary.pixelSeed}, label round ${outcome.summary.labelRound + 1}, ` +
+        `${outcome.summary.correctCount} / 64 correct.${auditNote}${statsNote} `,
     ),
-    loadBtn,
-  ]);
+  );
+  if (canLoadInteractive) {
+    const loadBtn = el("button", "btn", "Load this verified experiment");
+    loadBtn.type = "button";
+    loadBtn.addEventListener("click", () => {
+      loadExperiment({
+        mode: targetMode,
+        pixelSeed: evidence.pixelSeed,
+        labelRound: evidence.labelRound,
+        conditionId: evidence.conditionId,
+        selectedTest: 0,
+        flipTrainIndex: evidence.flippedTrainIndex,
+      });
+      renderAll();
+      renderImportStatus("pass", "Loaded.", [
+        document.createTextNode(
+          `Showing ${targetMode} seed ${evidence.pixelSeed}, label round ${evidence.labelRound + 1}` +
+            (evidence.flippedTrainIndex !== null ? `, with train #${evidence.flippedTrainIndex + 1} flipped.` : "."),
+        ),
+      ]);
+    });
+    nodes.push(loadBtn);
+  }
+  renderImportStatus("pass", "Verification passed.", nodes);
 });
 
 // ---- Custom split auditor & dual-strategy Leakage Repair -----------------
@@ -1910,6 +1990,7 @@ els.splitAuditFile.addEventListener("change", async () => {
 
 els.applyGroupSplitBtn.addEventListener("click", () => {
   if (!latestRepair || !latestRepair.groupSplit.feasible) return;
+  labPanels.markDetectiveStep("repair");
   els.splitAuditInput.value = formatSplitCsv(latestRepair.groupSplit.records).trim();
   runCustomSplitAudit();
 });
@@ -1932,8 +2013,53 @@ els.downloadLockedDropBtn.addEventListener("click", () => {
   );
 });
 
+const labPanels = createLabPanels(document, {
+  onSelectStage(nextStage) {
+    setStage(nextStage);
+  },
+  onApplyTourStep(step) {
+    state.stage = step.stage;
+    loadExperiment({
+      mode: step.mode,
+      pixelSeed: 1,
+      labelRound: 0,
+      conditionId: step.conditionId,
+      selectedTest: 0,
+      flipTrainIndex: null,
+      view: step.view,
+    });
+    renderAll();
+  },
+  onResetAll() {
+    state.stage = "explore";
+    state.challengeChoice = null;
+    state.randActive = false;
+    loadExperiment({
+      mode: "synthetic",
+      pixelSeed: 1,
+      labelRound: 0,
+      conditionId: "overlap80",
+      selectedTest: 0,
+      flipTrainIndex: null,
+      view: "accuracy",
+    });
+    renderAll();
+  },
+  onInspectTileFromFlow(index) {
+    state.stage = "investigate";
+    renderAll();
+    selectTest(index, { focus: true });
+    els.inspectorPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+  },
+});
+
 // Open the experiment described by the URL (if any) instead of always synthetic seed 1.
 const initial = parseQuery(window.location.search);
+state.stage =
+  initial.stage ??
+  (initial.flipTrainIndex !== undefined || initial.test !== undefined || initial.view === "attribution"
+    ? "investigate"
+    : "explore");
 loadExperiment({
   mode: initial.mode ?? "synthetic",
   pixelSeed: initial.seed ?? 1,

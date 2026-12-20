@@ -1,0 +1,680 @@
+// Modular UI controller for Pixel Alibi v4 panels:
+//   - Live Theory vs Measurement convergence
+//   - Interactive bipartite Leakage Flow (animated Remove Leakage + click-to-inspect)
+//   - Two-axis Controlled Leakage Stress Test
+//   - Multi-Model & 3-fold EuroSAT 10-Class Land-Cover Experiment
+//   - Source-Level Bootstrap 95% CI & Disjoint Cohort Cross-Check
+//   - 3-Model Detective Checklist & 30-second Guided Tour
+//
+// Security invariant: zero innerHTML anywhere. Every DOM node uses createElement/textContent.
+
+import { computeTheoryConvergence, runSourceBootstrap } from "./stats.mjs";
+import { runLeakageStressSweep, runStressTestPoint } from "./stress-test.mjs";
+import { evaluateModelSuite, runRealLandCoverExperiment } from "./models.mjs";
+import {
+  drawBootstrapChart,
+  drawConvergenceChart,
+  drawLeakageFlow,
+  drawStressTestChart,
+} from "./charts.mjs";
+import {
+  buildDetectiveChallengeModel,
+  DETECTIVE_STEPS,
+  flowHitTestTestTile,
+  GUIDED_TOUR_STEPS,
+} from "./ui.mjs";
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function metricTile(label, value, detail = "", extraClass = "") {
+  const card = el("div", extraClass ? `split-metric ${extraClass}` : "split-metric");
+  card.append(el("span", "", label), el("strong", "", value));
+  if (detail) card.append(el("small", "metric-sub", detail));
+  return card;
+}
+
+function prefersReducedMotion() {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+export function createLabPanels(doc, callbacks) {
+  const $ = (id) => doc.getElementById(id);
+
+  const els = {
+    workspaceTabs: $("workspaceTabs"),
+    guidedTourBtn: $("guidedTourBtn"),
+    resetAllBtn: $("resetAllBtn"),
+    guidedTourBar: $("guidedTourBar"),
+    tourStepTitle: $("tourStepTitle"),
+    tourStepText: $("tourStepText"),
+    tourPrevBtn: $("tourPrevBtn"),
+    tourNextBtn: $("tourNextBtn"),
+    tourCloseBtn: $("tourCloseBtn"),
+    theoryMetrics: $("theoryMetrics"),
+    theoryScopeNote: $("theoryScopeNote"),
+    convergenceCanvas: $("convergenceCanvas"),
+    toggleLeakageFlowBtn: $("toggleLeakageFlowBtn"),
+    flowScoreReadout: $("flowScoreReadout"),
+    flowCanvas: $("flowCanvas"),
+    stressDatasetSelect: $("stressDatasetSelect"),
+    stressModelSelect: $("stressModelSelect"),
+    stressOverlapSelect: $("stressOverlapSelect"),
+    stressLeakSlider: $("stressLeakSlider"),
+    stressLeakVal: $("stressLeakVal"),
+    stressNoiseSlider: $("stressNoiseSlider"),
+    stressNoiseVal: $("stressNoiseVal"),
+    stressQuickChips: $("stressQuickChips"),
+    stressMetrics: $("stressMetrics"),
+    stressCanvas: $("stressCanvas"),
+    runMultiModelBtn: $("runMultiModelBtn"),
+    runRealClassBtn: $("runRealClassBtn"),
+    multiModelSummary: $("multiModelSummary"),
+    multiModelTableWrap: $("multiModelTableWrap"),
+    realClassCardBody: $("realClassCardBody"),
+    realClassSummary: $("realClassSummary"),
+    realClassTableWrap: $("realClassTableWrap"),
+    realClassPerClassDetails: $("realClassPerClassDetails"),
+    realClassPerClassWrap: $("realClassPerClassWrap"),
+    runBootstrapBtn: $("runBootstrapBtn"),
+    bootstrapSummary: $("bootstrapSummary"),
+    bootstrapMetrics: $("bootstrapMetrics"),
+    bootstrapCanvas: $("bootstrapCanvas"),
+    cohortTableWrap: $("cohortTableWrap"),
+    bootstrapDistinctionNote: $("bootstrapDistinctionNote"),
+    challengeAccA: $("challengeAccA"),
+    challengeAccB: $("challengeAccB"),
+    challengeAccC: $("challengeAccC"),
+    trustModelABtn: $("trustModelABtn"),
+    trustModelBBtn: $("trustModelBBtn"),
+    trustModelCBtn: $("trustModelCBtn"),
+    trustNeitherBtn: $("trustNeitherBtn"),
+    inspectModelABtn: $("inspectModelABtn"),
+    inspectModelBBtn: $("inspectModelBBtn"),
+    inspectModelCBtn: $("inspectModelCBtn"),
+    challengeReveal: $("challengeReveal"),
+    challengeRevealText: $("challengeRevealText"),
+    detectiveChecklist: $("detectiveChecklist"),
+    detectiveFinalRow: $("detectiveFinalRow"),
+    finalModelABtn: $("finalModelABtn"),
+    finalModelBBtn: $("finalModelBBtn"),
+    finalModelCBtn: $("finalModelCBtn"),
+    finalNeitherBtn: $("finalNeitherBtn"),
+    detectiveVerdict: $("detectiveVerdict"),
+    splitAuditDetails: $("splitAuditDetails"),
+  };
+
+  let flowExcluded = false;
+  let flowProgress = 0;
+  let flowRafId = null;
+  let tourIndex = -1;
+  let stressRafPending = false;
+  let cachedRealClass = null;
+  let cachedBootstrapKey = "";
+  let latestBootstrap = null;
+  const completedDetectiveSteps = new Set();
+  let finalChoice = null;
+  let lastContext = null;
+  let lastDetectiveModel = null;
+
+  function renderTheory(ctx) {
+    if (!ctx.baselineResult || !ctx.baselineAudit || ctx.flipTrainIndex !== null) {
+      els.theoryMetrics.replaceChildren(
+        metricTile(
+          "Theory convergence",
+          "Paused",
+          "Reset any active label flip to compare closed-form theory against 1,000 coin-flip rounds.",
+        ),
+      );
+      els.theoryScopeNote.textContent = "Holds strictly for label-independent 1-NN on balanced coin-flip labels.";
+      drawConvergenceChart(els.convergenceCanvas, null);
+      return;
+    }
+
+    const conv = computeTheoryConvergence(ctx.baselineResult, ctx.baselineAudit, {
+      maxRounds: 1000,
+      startRound: 0,
+    });
+    const gapSign = conv.gapBaselinePP >= 0 ? "+" : "";
+    els.theoryMetrics.replaceChildren(
+      metricTile("Same-source rate q", `${conv.sameSourceCount} / ${conv.total}`, `q = ${conv.q.toFixed(4)}`),
+      metricTile("Theory 0.5 + 0.5q", `${conv.theoreticalBaselinePct.toFixed(2)}%`, "Exact expected baseline"),
+      metricTile(
+        "Measured 1,000-round mean",
+        `${conv.measuredBaselinePct.toFixed(2)}%`,
+        `Gap: ${gapSign}${conv.gapBaselinePP.toFixed(3)} pp`,
+      ),
+      metricTile(
+        "After exclusion (theory → mean)",
+        `${conv.theoreticalExcludedPct.toFixed(2)}% → ${conv.measuredExcludedPct.toFixed(2)}%`,
+        `Gap: ${conv.gapExcludedPP >= 0 ? "+" : ""}${conv.gapExcludedPP.toFixed(3)} pp`,
+      ),
+    );
+    els.theoryScopeNote.textContent = `${conv.formulaScope} (${ctx.baselineResult.condition.label}, ${ctx.modeLabel}).`;
+    drawConvergenceChart(els.convergenceCanvas, conv);
+  }
+
+  function updateFlowReadout(ctx) {
+    if (!ctx || !ctx.baselineAudit) return;
+    const aud = ctx.baselineAudit;
+    const pctBase = Math.round((aud.baselineCorrect / aud.total) * 10000) / 100;
+    const pctExcl = Math.round((aud.excludedCorrect / aud.total) * 10000) / 100;
+    els.toggleLeakageFlowBtn.textContent = flowExcluded ? "Restore Baseline" : "Remove Leakage";
+    els.toggleLeakageFlowBtn.setAttribute("aria-pressed", String(flowExcluded));
+    els.flowScoreReadout.textContent = flowExcluded
+      ? `Leakage removed: ${pctExcl}% (${aud.excludedCorrect}/${aud.total}) · ${aud.changedCount} prediction(s) flipped vs baseline ${pctBase}%.`
+      : `Baseline: ${pctBase}% (${aud.baselineCorrect}/${aud.total}) · ${ctx.baselineResult.sameSourceCount}/${aud.total} same-source connections.`;
+  }
+
+  function drawFlowFrame(ctx) {
+    drawLeakageFlow(els.flowCanvas, ctx.baselineResult, ctx.baselineAudit, {
+      progress: flowProgress,
+      selectedTest: ctx.selectedTest,
+    });
+    updateFlowReadout(ctx);
+  }
+
+  function animateFlowTo(target) {
+    if (flowRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(flowRafId);
+      flowRafId = null;
+    }
+    if (!lastContext) return;
+    if (prefersReducedMotion() || typeof requestAnimationFrame !== "function") {
+      flowProgress = target;
+      drawFlowFrame(lastContext);
+      return;
+    }
+    const start = flowProgress;
+    const startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const duration = 420;
+    const tick = (now) => {
+      const elapsed = now - startTime;
+      const raw = Math.min(1, elapsed / duration);
+      const eased = 1 - Math.pow(1 - raw, 3);
+      flowProgress = start + (target - start) * eased;
+      drawFlowFrame(lastContext);
+      if (raw < 1) {
+        flowRafId = requestAnimationFrame(tick);
+      } else {
+        flowRafId = null;
+      }
+    };
+    flowRafId = requestAnimationFrame(tick);
+  }
+
+  function renderStressTest() {
+    const datasetMode = els.stressDatasetSelect.value;
+    const modelId = els.stressModelSelect.value;
+    const overlapPercent = Number(els.stressOverlapSelect.value);
+    const leakFractionPct = Number(els.stressLeakSlider.value);
+    const labelNoisePct = Number(els.stressNoiseSlider.value);
+    els.stressLeakVal.textContent = `${leakFractionPct}%`;
+    els.stressNoiseVal.textContent = `${labelNoisePct}%`;
+
+    const pixelSeed = lastContext && lastContext.mode === "synthetic" ? lastContext.pixelSeed : 1;
+    const labelRound = lastContext ? lastContext.labelRound : 0;
+
+    const pt = runStressTestPoint({
+      datasetMode,
+      pixelSeed,
+      labelRound,
+      leakFractionPct,
+      overlapPercent,
+      labelNoisePct,
+      modelId,
+    });
+    const overlaps = overlapPercent === 80 || overlapPercent === 40 || overlapPercent === 0
+      ? [80, 40, 0]
+      : [80, overlapPercent, 0];
+    const sweep = runLeakageStressSweep({
+      datasetMode,
+      pixelSeed,
+      labelRound,
+      labelNoisePct,
+      modelId,
+      overlaps,
+    });
+
+    const inflSign = pt.inflationPP >= 0 ? "+" : "";
+    els.stressMetrics.replaceChildren(
+      metricTile(
+        "Leaked sources",
+        `${pt.leakedSourceCount} / ${pt.total}`,
+        `${pt.leakFractionPct}% of test sources`,
+      ),
+      metricTile(
+        "Active accuracy",
+        `${pt.accuracyPct}%`,
+        `${pt.correctCount} / ${pt.total} correct`,
+      ),
+      metricTile(
+        "Unseen control (0% leak)",
+        `${pt.unseenAccuracyPct}%`,
+        `Same noise (${pt.noiseCount} train flips)`,
+      ),
+      metricTile(
+        "Leakage inflation",
+        `${inflSign}${pt.inflationPP.toFixed(2)} pp`,
+        pt.sameSourceNeighbourCount === null
+          ? `Model: ${modelId}`
+          : `${pt.sameSourceNeighbourCount}/${pt.total} same-src neighbours`,
+      ),
+    );
+    drawStressTestChart(els.stressCanvas, sweep, {
+      activeLeakPct: leakFractionPct,
+      activeOverlap: overlapPercent,
+    });
+  }
+
+  function scheduleStressRender() {
+    if (stressRafPending) return;
+    stressRafPending = true;
+    const run = () => {
+      stressRafPending = false;
+      renderStressTest();
+    };
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
+    else run();
+  }
+
+  function renderMultiModelOnActive() {
+    if (!lastContext || !lastContext.baselineResult || !lastContext.unseenResult) return;
+    const suite = evaluateModelSuite(lastContext.baselineResult, {
+      numClasses: 2,
+      seed: lastContext.pixelSeed + lastContext.labelRound * 31,
+      unseenResult: lastContext.unseenResult,
+    });
+    els.multiModelSummary.textContent =
+      `Evaluated on ${lastContext.modeLabel} · ${suite.conditionLabel} vs Unseen control (coin-flip labels, 50% chance).`;
+
+    const table = el("table", "live-table");
+    const thead = el("thead");
+    const hr = el("tr");
+    for (const h of ["Model", "Active condition", "Unseen control", "Leakage inflation (pp)", "Same-src / 64"]) {
+      hr.append(el("th", "", h));
+    }
+    thead.append(hr);
+    const tbody = el("tbody");
+    for (const m of suite.models) {
+      const tr = el("tr");
+      const sign = m.inflationPP >= 0 ? "+" : "";
+      tr.append(
+        el("td", "", m.label),
+        el("td", "", `${m.accuracyPct}% (${m.correctCount}/${m.total})`),
+        el("td", "", `${m.unseenAccuracyPct}%`),
+        el("td", "", `${sign}${m.inflationPP.toFixed(2)}`),
+        el("td", "", m.sameSourceCount === null ? "—" : String(m.sameSourceCount)),
+      );
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    els.multiModelTableWrap.replaceChildren(table);
+  }
+
+  function renderRealLandCover() {
+    if (!cachedRealClass) {
+      cachedRealClass = runRealLandCoverExperiment();
+    }
+    const res = cachedRealClass;
+    const rev = res.leaderboardReversal;
+    if (rev && rev.detected) {
+      els.realClassSummary.textContent =
+        `Leaderboard reversal across ${res.totalPerCondition} locked EuroSAT Sentinel-2 patches (10 real land-cover classes, 10% chance): ` +
+        `at 80% overlap, ${rev.leakyWinner.shortLabel} wins (${rev.leakyWinner.accuracyPct}%); ` +
+        `on truly unseen scenes, ${rev.unseenWinner.shortLabel} wins (${rev.unseenWinner.accuracyPct}%) while ` +
+        `${rev.leakyWinner.shortLabel} falls to ${rev.leakyWinnerOnUnseen.accuracyPct}% (+${(rev.leakyWinner.accuracyPct - rev.leakyWinnerOnUnseen.accuracyPct).toFixed(2)} pp inflation).`;
+    } else {
+      els.realClassSummary.textContent =
+        `3-fold source-rotated real EuroSAT 10-class experiment (${res.totalPerCondition} locked test predictions per condition).`;
+    }
+
+    const table = el("table", "live-table");
+    const thead = el("thead");
+    const hr = el("tr");
+    for (const h of ["Condition", "Same-src (1-NN)", "1-NN", "5-NN", "LogReg", "Tree", "Random"]) {
+      hr.append(el("th", "", h));
+    }
+    thead.append(hr);
+    const tbody = el("tbody");
+    for (const row of res.rows) {
+      const byId = Object.fromEntries(row.models.map((m) => [m.modelId, m]));
+      const tr = el("tr", row.conditionId === "overlap0" || row.conditionId === "unseen" ? "is-active-row" : "");
+      tr.append(
+        el("td", "", row.label),
+        el("td", "", `${row.sameSourceKnn1}/${row.total}`),
+        el("td", "", `${byId.knn1.accuracyPct}%`),
+        el("td", "", `${byId.knn5.accuracyPct}%`),
+        el("td", "", `${byId.logreg.accuracyPct}%`),
+        el("td", "", `${byId.tree.accuracyPct}%`),
+        el("td", "", `${byId.random.accuracyPct}%`),
+      );
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    els.realClassTableWrap.replaceChildren(table);
+
+    // 10-class per-class breakdown.
+    const cTable = el("table", "live-table");
+    const cHead = el("thead");
+    const cHr = el("tr");
+    for (const h of ["EuroSAT class", "Patches", "1-NN (80%)", "1-NN (Unseen)", "5-NN (80%)", "5-NN (Unseen)"]) {
+      cHr.append(el("th", "", h));
+    }
+    cHead.append(cHr);
+    const cBody = el("tbody");
+    for (const c of res.perClass) {
+      const tr = el("tr");
+      tr.append(
+        el("td", "", c.className),
+        el("td", "", String(c.total)),
+        el("td", "", `${c.knn1Overlap80Pct}%`),
+        el("td", "", `${c.knn1UnseenPct}%`),
+        el("td", "", `${c.knn5Overlap80Pct}%`),
+        el("td", "", `${c.knn5UnseenPct}%`),
+      );
+      cBody.append(tr);
+    }
+    cTable.append(cHead, cBody);
+    els.realClassPerClassWrap.replaceChildren(cTable);
+    els.realClassCardBody.hidden = false;
+  }
+
+  function renderBootstrap() {
+    if (!lastContext || !lastContext.baselineResult || !lastContext.baselineAudit) return;
+    if (lastContext.flipTrainIndex !== null) {
+      els.bootstrapSummary.textContent = "Clear the active label flip to run source-level bootstrap on the clean baseline.";
+      els.bootstrapMetrics.replaceChildren();
+      els.cohortTableWrap.replaceChildren();
+      drawBootstrapChart(els.bootstrapCanvas, null);
+      return;
+    }
+
+    const key = `${lastContext.mode}:${lastContext.pixelSeed}:${lastContext.labelRound}:${lastContext.conditionId}`;
+    const boot = runSourceBootstrap(lastContext.baselineResult, lastContext.baselineAudit, {
+      replicates: 1000,
+      seed: 2026,
+    });
+    cachedBootstrapKey = key;
+    latestBootstrap = boot;
+
+    els.bootstrapSummary.textContent =
+      `${boot.replicates.toLocaleString("en-US")} source-level bootstrap replicates (${lastContext.modeLabel}, ${lastContext.baselineResult.condition.label}): ` +
+      `accuracy drop mean ${boot.dropPP.mean.toFixed(2)} pp, 95% CI [${boot.dropPP.ciLow.toFixed(2)}, ${boot.dropPP.ciHigh.toFixed(2)}] pp.`;
+    els.bootstrapMetrics.replaceChildren(
+      metricTile("Baseline 95% CI", `[${boot.baselinePct.ciLow}%, ${boot.baselinePct.ciHigh}%]`, `Mean ${boot.baselinePct.mean}%`),
+      metricTile("Excluded 95% CI", `[${boot.excludedPct.ciLow}%, ${boot.excludedPct.ciHigh}%]`, `Mean ${boot.excludedPct.mean}%`),
+      metricTile("Actual drop 95% CI", `[${boot.dropPP.ciLow}, ${boot.dropPP.ciHigh}] pp`, `Median ${boot.dropPP.median} pp`),
+      metricTile("Expected drop (0.5q)", `[${boot.expectedDropPP.ciLow}, ${boot.expectedDropPP.ciHigh}] pp`, `Same-src mean ${boot.sameSourceRatePct.mean}%`),
+    );
+    drawBootstrapChart(els.bootstrapCanvas, boot);
+
+    const table = el("table", "live-table");
+    const thead = el("thead");
+    const hr = el("tr");
+    for (const h of ["Disjoint cohort", "Sources", "Same-source", "Baseline", "Excluded", "Drop (pp)"]) {
+      hr.append(el("th", "", h));
+    }
+    thead.append(hr);
+    const tbody = el("tbody");
+    for (const c of boot.cohorts) {
+      const tr = el("tr");
+      tr.append(
+        el("td", "", c.label),
+        el("td", "", String(c.total)),
+        el("td", "", String(c.sameSourceCount)),
+        el("td", "", `${c.baselinePct}% (${c.baselineCorrect}/${c.total})`),
+        el("td", "", `${c.excludedPct}% (${c.excludedCorrect}/${c.total})`),
+        el("td", "", c.dropPP.toFixed(2)),
+      );
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    els.cohortTableWrap.replaceChildren(table);
+    els.bootstrapDistinctionNote.textContent = boot.distinctionNote;
+  }
+
+  function renderDetectiveChecklist() {
+    const items = DETECTIVE_STEPS.map((step) => {
+      const done = completedDetectiveSteps.has(step.id);
+      const chip = el("button", done ? "detective-step is-done" : "detective-step", `${done ? "✓ " : "○ "}${step.label}`);
+      chip.type = "button";
+      chip.dataset.stepId = step.id;
+      chip.setAttribute("aria-pressed", String(done));
+      chip.addEventListener("click", () => {
+        if (completedDetectiveSteps.has(step.id)) completedDetectiveSteps.delete(step.id);
+        else completedDetectiveSteps.add(step.id);
+        renderDetectiveChecklist();
+        if (finalChoice && lastDetectiveModel) {
+          els.detectiveVerdict.hidden = false;
+          els.detectiveVerdict.textContent = lastDetectiveModel.verdictForFinalChoice(
+            finalChoice,
+            [...completedDetectiveSteps],
+          );
+        }
+      });
+      return chip;
+    });
+    els.detectiveChecklist.replaceChildren(...items);
+  }
+
+  function renderDetective(ctx) {
+    const subtleResult = ctx.mode === "satellite" ? ctx.overlap0Result : ctx.overlap40Result;
+    const model = buildDetectiveChallengeModel({
+      highResult: ctx.overlap80Result,
+      subtleResult,
+      cleanResult: ctx.unseenResult,
+      mode: ctx.mode,
+    });
+    lastDetectiveModel = model;
+    els.challengeAccA.textContent = model.modelA.accuracy;
+    els.challengeAccB.textContent = model.modelB.accuracy;
+    els.challengeAccC.textContent = model.modelC.accuracy;
+    els.inspectModelBBtn.textContent =
+      ctx.mode === "satellite" ? "Inspect Model B (0%)" : "Inspect Model B (40%)";
+
+    els.trustModelABtn.setAttribute("aria-pressed", String(ctx.challengeChoice === "A"));
+    els.trustModelBBtn.setAttribute("aria-pressed", String(ctx.challengeChoice === "B"));
+    els.trustModelCBtn.setAttribute("aria-pressed", String(ctx.challengeChoice === "C"));
+    els.trustNeitherBtn.setAttribute("aria-pressed", String(ctx.challengeChoice === "neither"));
+
+    if (ctx.challengeChoice === null) {
+      els.challengeReveal.hidden = true;
+      els.challengeRevealText.textContent = "";
+      els.detectiveFinalRow.hidden = true;
+      els.detectiveVerdict.hidden = true;
+    } else {
+      els.challengeReveal.hidden = false;
+      els.challengeRevealText.textContent = model.initialFeedback(ctx.challengeChoice);
+      els.detectiveFinalRow.hidden = false;
+      renderDetectiveChecklist();
+      if (finalChoice) {
+        els.detectiveVerdict.hidden = false;
+        els.detectiveVerdict.textContent = model.verdictForFinalChoice(
+          finalChoice,
+          [...completedDetectiveSteps],
+        );
+      }
+    }
+  }
+
+  function renderTourBar() {
+    if (tourIndex < 0 || tourIndex >= GUIDED_TOUR_STEPS.length) {
+      els.guidedTourBar.hidden = true;
+      return;
+    }
+    const step = GUIDED_TOUR_STEPS[tourIndex];
+    els.guidedTourBar.hidden = false;
+    els.tourStepTitle.textContent = step.title;
+    els.tourStepText.textContent = step.summary;
+    els.tourPrevBtn.disabled = tourIndex === 0;
+    els.tourNextBtn.textContent = tourIndex === GUIDED_TOUR_STEPS.length - 1 ? "Done" : "Next →";
+  }
+
+  function applyTourStep(idx) {
+    tourIndex = idx;
+    if (idx >= 0 && idx < GUIDED_TOUR_STEPS.length) {
+      const step = GUIDED_TOUR_STEPS[idx];
+      callbacks.onApplyTourStep(step);
+    }
+    renderTourBar();
+  }
+
+  function renderWorkspaceStage(stage) {
+    els.workspaceTabs.querySelectorAll("button").forEach((btn) => {
+      btn.setAttribute("aria-pressed", String(btn.dataset.stage === stage));
+    });
+    doc.querySelectorAll("[data-workspace]").forEach((section) => {
+      section.hidden = stage !== "all" && section.dataset.workspace !== stage;
+    });
+    if (stage === "repair" || stage === "all") {
+      els.splitAuditDetails.open = true;
+    }
+  }
+
+  // Event bindings.
+  els.workspaceTabs.querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => callbacks.onSelectStage(btn.dataset.stage));
+  });
+  els.guidedTourBtn.addEventListener("click", () => applyTourStep(0));
+  els.tourPrevBtn.addEventListener("click", () => {
+    if (tourIndex > 0) applyTourStep(tourIndex - 1);
+  });
+  els.tourNextBtn.addEventListener("click", () => {
+    if (tourIndex < GUIDED_TOUR_STEPS.length - 1) applyTourStep(tourIndex + 1);
+    else {
+      tourIndex = -1;
+      renderTourBar();
+    }
+  });
+  els.tourCloseBtn.addEventListener("click", () => {
+    tourIndex = -1;
+    renderTourBar();
+  });
+  els.resetAllBtn.addEventListener("click", () => {
+    tourIndex = -1;
+    flowExcluded = false;
+    flowProgress = 0;
+    finalChoice = null;
+    completedDetectiveSteps.clear();
+    renderTourBar();
+    callbacks.onResetAll();
+  });
+
+  els.toggleLeakageFlowBtn.addEventListener("click", () => {
+    flowExcluded = !flowExcluded;
+    if (flowExcluded) markDetectiveStep("exclude");
+    animateFlowTo(flowExcluded ? 1 : 0);
+  });
+
+  els.flowCanvas.addEventListener("click", (event) => {
+    if (!lastContext) return;
+    const rect = els.flowCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const x = ((event.clientX - rect.left) / rect.width) * els.flowCanvas.width;
+    const y = ((event.clientY - rect.top) / rect.height) * els.flowCanvas.height;
+    const idx = flowHitTestTestTile(x, y, els.flowCanvas.width, els.flowCanvas.height);
+    if (idx >= 0) {
+      markDetectiveStep("inspect");
+      callbacks.onInspectTileFromFlow(idx);
+    }
+  });
+
+  for (const input of [
+    els.stressDatasetSelect,
+    els.stressModelSelect,
+    els.stressOverlapSelect,
+    els.stressLeakSlider,
+    els.stressNoiseSlider,
+  ]) {
+    input.addEventListener("input", scheduleStressRender);
+    input.addEventListener("change", scheduleStressRender);
+  }
+  els.stressQuickChips.querySelectorAll("button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      els.stressLeakSlider.value = btn.dataset.leakPct;
+      renderStressTest();
+    });
+  });
+
+  els.runMultiModelBtn.addEventListener("click", renderMultiModelOnActive);
+  els.runRealClassBtn.addEventListener("click", renderRealLandCover);
+  els.runBootstrapBtn.addEventListener("click", renderBootstrap);
+
+  for (const [btn, choice] of [
+    [els.finalModelABtn, "A"],
+    [els.finalModelBBtn, "B"],
+    [els.finalModelCBtn, "C"],
+    [els.finalNeitherBtn, "neither"],
+  ]) {
+    btn.addEventListener("click", () => {
+      finalChoice = choice;
+      completedDetectiveSteps.add("reevaluate");
+      renderDetectiveChecklist();
+      if (lastDetectiveModel) {
+        els.detectiveVerdict.hidden = false;
+        els.detectiveVerdict.textContent = lastDetectiveModel.verdictForFinalChoice(
+          finalChoice,
+          [...completedDetectiveSteps],
+        );
+      }
+    });
+  }
+
+  function markDetectiveStep(stepId) {
+    if (!completedDetectiveSteps.has(stepId)) {
+      completedDetectiveSteps.add(stepId);
+      if (lastContext && lastContext.challengeChoice !== null) {
+        renderDetectiveChecklist();
+      }
+    }
+  }
+
+  function resetDetective() {
+    finalChoice = null;
+    completedDetectiveSteps.clear();
+    els.detectiveVerdict.hidden = true;
+  }
+
+  function getLatestBootstrapFor(ctx) {
+    const key = `${ctx.mode}:${ctx.pixelSeed}:${ctx.labelRound}:${ctx.conditionId}`;
+    return key === cachedBootstrapKey ? latestBootstrap : null;
+  }
+
+  function update(ctx) {
+    lastContext = ctx;
+    renderWorkspaceStage(ctx.stage);
+    renderTheory(ctx);
+    drawFlowFrame(ctx);
+    renderStressTest();
+    renderDetective(ctx);
+    renderTourBar();
+    if (!els.multiModelTableWrap.hidden && els.multiModelTableWrap.children.length > 0) {
+      renderMultiModelOnActive();
+    }
+    if (latestBootstrap && getLatestBootstrapFor(ctx) === null) {
+      latestBootstrap = null;
+      cachedBootstrapKey = "";
+      drawBootstrapChart(els.bootstrapCanvas, null);
+      els.bootstrapSummary.textContent =
+        "Dataset or condition changed — click 'Run 1,000 source bootstraps' to recompute 95% CIs.";
+      els.bootstrapMetrics.replaceChildren();
+      els.cohortTableWrap.replaceChildren();
+    }
+  }
+
+  return {
+    update,
+    markDetectiveStep,
+    resetDetective,
+    getLatestBootstrapFor,
+    renderMultiModelOnActive,
+    renderRealLandCover,
+    renderBootstrap,
+  };
+}
