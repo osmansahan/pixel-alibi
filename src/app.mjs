@@ -1313,6 +1313,12 @@ function setPendingForecast(trainIndex) {
   highlightAffected();
 }
 
+function verificationDetail(outcome) {
+  const message = outcome.message ??
+    `stored ${JSON.stringify(outcome.stored)} != recomputed ${JSON.stringify(outcome.recomputed)}`;
+  return /[.!?]$/.test(message) ? message : `${message}.`;
+}
+
 function renderImportStatus(badgeClass, badgeText, nodes) {
   const badge = el("span", badgeClass, badgeText);
   els.importResult.replaceChildren(badge, document.createTextNode(" "), ...nodes);
@@ -1361,6 +1367,8 @@ async function handleCustomImageFile(file) {
     canvas.height = h;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Canvas 2D context unavailable.");
+    // Prevent interpolation from mixing original pixels across crop boundaries.
+    ctx.imageSmoothingEnabled = false;
     ctx.drawImage(img, 0, 0, w, h);
     const rgba = ctx.getImageData(0, 0, w, h).data;
     const sliced = sliceSingleImageIntoSources(rgba, w, h);
@@ -1911,12 +1919,10 @@ els.tamperDemoBtn.addEventListener("click", () => {
   });
   if (!outcome.ok) {
     const where = outcome.index !== undefined ? ` at index ${outcome.index}` : "";
-    const detail =
-      outcome.message ??
-      `stored ${JSON.stringify(outcome.stored)} != recomputed ${JSON.stringify(outcome.recomputed)}`;
+    const detail = verificationDetail(outcome);
     renderImportStatus("fail", "Verification failed.", [
       document.createTextNode(
-        `${description} Caught field "${outcome.field}"${where}: ${detail}. The experiment on screen is unchanged.`,
+        `${description} Caught field "${outcome.field}"${where}: ${detail} The experiment on screen is unchanged.`,
       ),
     ]);
   }
@@ -1985,10 +1991,8 @@ els.importInput.addEventListener("change", async () => {
       return;
     }
     const where = outcome.index !== undefined ? ` at index ${outcome.index}` : "";
-    const detail =
-      outcome.message ??
-      `stored ${JSON.stringify(outcome.stored)} != recomputed ${JSON.stringify(outcome.recomputed)}`;
-    showFailure(`Field "${outcome.field}"${where}: ${detail}.`);
+    const detail = verificationDetail(outcome);
+    showFailure(`Field "${outcome.field}"${where}: ${detail}`);
     return;
   }
 

@@ -49,3 +49,23 @@ test("sliceSingleImageIntoSources rejects undersized images and truncated buffer
   assert.throws(() => sliceSingleImageIntoSources(new Uint8ClampedArray(100), 40, 20), /80×40/);
   assert.throws(() => sliceSingleImageIntoSources(new Uint8ClampedArray(16), 80, 40), /smaller/);
 });
+
+test("zero-overlap crops never reuse an input column across the midpoint", () => {
+  for (const width of [80, 84, 108, 120, 228, 240, 252]) {
+    const rgba = new Uint8ClampedArray(width * 40 * 4);
+    for (let x = 0; x < width; x++) {
+      for (let y = 0; y < 40; y++) {
+        const offset = (y * width + x) * 4;
+        rgba[offset] = x;
+        rgba[offset + 3] = 255;
+      }
+    }
+    for (const { rgb } of sliceSingleImageIntoSources(rgba, width, 40)) {
+      for (let row = 0; row < 10; row++) {
+        const left = rgb[(row * 20 + 9) * 3];
+        const right = rgb[(row * 20 + 10) * 3];
+        assert.ok(left < right, `width ${width}: columns ${left} and ${right}`);
+      }
+    }
+  }
+});

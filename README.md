@@ -24,6 +24,8 @@
 | **Real Satellite Lab** | **192 distinct Copernicus Sentinel-2 patches** ([EuroSAT](https://zenodo.org/records/7711810), MIT License) | Proves the same leakage mechanism on real satellite imagery — offline, zero runtime fetches, full provenance |
 | **Your Own Image** | Any local PNG, JPG or WebP (≥ 80×40 px, never uploaded) | Lets judges test their own photo (with explicit caveat that regions of one photo are not independent sources) |
 
+Custom photos use nearest-neighbour resizing before slicing. At 0% overlap, the two halves of each strip draw from separate input columns. Older custom evidence may have a different pixel digest for small or resized photos. To create a new record, reload the original photo and export the evidence again.
+
 ## Run locally (no install, no dependencies)
 
 Requires Node.js 18 or newer. There are no runtime dependencies.
@@ -124,7 +126,7 @@ All dynamic UI output is built with `createElement` / `textContent` (zero `inner
 node --test
 ```
 
-**112 tests, zero dependencies** covering synthetic experiments, counterfactual audits, 1,000-round label randomization, live theory convergence, source-level bootstrap 95% CI & disjoint cohorts, 5-model suite & 3-fold EuroSAT 10-class land-cover experiment, two-axis Leakage Stress Test, schema v1/v2/v3 evidence replay & custom-image digest verification, UI view-models & chart geometry, custom split auditing & globally exact minimal-movement leakage repair (up to 2,000 rows), single-image slicing, and the 192-patch EuroSAT Sentinel-2 benchmark. Four deliberate core/audit faults were verified via mutation testing — see [docs/mutation-checks.md](docs/mutation-checks.md). CI runs `node --test` and all three evidence replays on every push/PR via [.github/workflows/test.yml](.github/workflows/test.yml).
+**113 tests, zero dependencies** covering synthetic experiments, counterfactual audits, 1,000-round label randomization, live theory convergence, source-level bootstrap 95% CI & disjoint cohorts, 5-model suite & 3-fold EuroSAT 10-class land-cover experiment, two-axis Leakage Stress Test, schema v1/v2/v3 evidence replay & custom-image digest verification, UI view-models & chart geometry, custom split auditing & globally exact minimal-movement leakage repair (up to 2,000 rows), single-image slicing, and the 192-patch EuroSAT Sentinel-2 benchmark. Four deliberate core/audit faults were verified via mutation testing — see [docs/mutation-checks.md](docs/mutation-checks.md). CI runs `node --test` and all three evidence replays on every push/PR via [.github/workflows/test.yml](.github/workflows/test.yml).
 
 ## Project structure
 

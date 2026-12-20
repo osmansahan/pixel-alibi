@@ -1,6 +1,6 @@
 // Pure client-side single-image slicer for "Your Own Image" mode.
 // Slices any user-supplied RGBA photo into a 12x16 grid of 192 non-overlapping
-// 2:1 regions, area-averages each to 20x10 RGB, and quantizes with the exact
+// regions, area-averages each to 20x10 RGB, and quantizes with the exact
 // same zero-corpus-fitting 64-bin quantizer used by Real Satellite Lab.
 //
 // Scientific caveat: regions cropped from ONE photograph share global colour,
@@ -34,12 +34,15 @@ export function sliceSingleImageIntoSources(rgba, width, height) {
       const cx0 = Math.floor((col * width) / SINGLE_IMAGE_COLS);
       const cx1 = Math.max(cx0 + 1, Math.floor(((col + 1) * width) / SINGLE_IMAGE_COLS));
 
+      // Upsampling an odd-width cell must not copy its middle pixel into both crops.
+      const midpoint = cx0 + Math.floor((cx1 - cx0) / 2);
       const rgb = new Uint8Array(20 * 10 * 3);
       for (let dy = 0; dy < 10; dy++) {
         const y0 = cy0 + Math.floor((dy * (cy1 - cy0)) / 10);
         const y1 = Math.max(y0 + 1, cy0 + Math.floor(((dy + 1) * (cy1 - cy0)) / 10));
         for (let dx = 0; dx < 20; dx++) {
-          const x0 = cx0 + Math.floor((dx * (cx1 - cx0)) / 20);
+          const end = dx < 10 ? midpoint : cx1;
+          const x0 = Math.min(end - 1, cx0 + Math.floor((dx * (cx1 - cx0)) / 20));
           const x1 = Math.max(x0 + 1, cx0 + Math.floor(((dx + 1) * (cx1 - cx0)) / 20));
           let sr = 0, sg = 0, sb = 0, count = 0;
           for (let y = Math.min(height - 1, y0); y < Math.min(height, y1); y++) {
