@@ -764,9 +764,9 @@ function drawAuditChart(summary) {
 
   // Legend at top.
   const series = [
-    { key: "baselinePct", label: "Baseline", color: "#1757a8", marker: "circle" },
-    { key: "placeboPct", label: "Placebo excluded", color: "#64748b", marker: "square" },
-    { key: "excludedPct", label: "Same-source excluded", color: "#7c3aed", marker: "diamond" },
+    { key: "baselinePct", label: "Baseline", color: "#1757a8", marker: "circle", width: 3.5, dash: [] },
+    { key: "placeboPct", label: "Placebo excluded", color: "#64748b", marker: "square", width: 2, dash: [6, 4] },
+    { key: "excludedPct", label: "Same-source excluded", color: "#7c3aed", marker: "diamond", width: 2.5, dash: [] },
   ];
   let lx = layout.plotLeft;
   ctx.font = "11px system-ui, sans-serif";
@@ -790,8 +790,10 @@ function drawAuditChart(summary) {
 
   const byId = new Map(summary.map((s) => [s.conditionId, s]));
   for (const s of series) {
+    ctx.save();
     ctx.strokeStyle = s.color;
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = s.width;
+    ctx.setLineDash(s.dash);
     ctx.beginPath();
     layout.overlapConditionIds.forEach((cid, idx) => {
       const entry = byId.get(cid);
@@ -801,6 +803,7 @@ function drawAuditChart(summary) {
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
+    ctx.restore();
 
     // Draw markers on all six conditions (unseen plotted separately past divider).
     for (const cid of [...layout.overlapConditionIds, layout.unseenConditionId]) {
