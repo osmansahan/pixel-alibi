@@ -4,7 +4,20 @@
 
 import { createExperiment } from "./experiment.mjs";
 import { CONDITIONS } from "./split.mjs";
-import { formatAuditCsv, runLeakageAudit, summarizeAuditBatch } from "./audit.mjs";
+import {
+  formatAuditCsv,
+  runLabelRandomization,
+  runLeakageAudit,
+  summarizeAuditBatch,
+} from "./audit.mjs";
+import {
+  auditCustomSplit,
+  formatSplitCsv,
+  parseSplitText,
+  SAMPLE_SPLITS,
+  SPLIT_AUDIT_MAX_BYTES,
+  suggestGroupSplit,
+} from "./split-audit.mjs";
 import {
   buildEvidence,
   DEFAULT_MAX_BYTES,
@@ -13,10 +26,17 @@ import {
   replayEvidence,
 } from "./evidence.mjs";
 import {
+  drawAuditChart,
+  drawCrop,
+  drawHistogram,
+  drawRandomizationChart,
+  drawSourceStrip,
+} from "./charts.mjs";
+import {
   affectedDisplay,
   ATTRIBUTION_CLASSES,
   ATTRIBUTION_META,
-  auditChartLayout,
+  buildBlindChallengeModel,
   buildInspectorModel,
   buildQuery,
   expectedAccuracy,
@@ -29,7 +49,6 @@ import {
   nextChangedTestIndex,
   parseQuery,
   pickUnusedTrainRow,
-  sourceStripLayout,
   validateSeedInput,
   validateTrainRowInput,
 } from "./ui.mjs";
@@ -40,6 +59,16 @@ const els = {
   heroQuestion: $("heroQuestion"),
   investigateBtn: $("investigateBtn"),
   presetRow: $("presetRow"),
+  challengeAccA: $("challengeAccA"),
+  challengeAccB: $("challengeAccB"),
+  trustModelABtn: $("trustModelABtn"),
+  trustModelBBtn: $("trustModelBBtn"),
+  trustNeitherBtn: $("trustNeitherBtn"),
+  challengeReveal: $("challengeReveal"),
+  challengeRevealText: $("challengeRevealText"),
+  inspectModelABtn: $("inspectModelABtn"),
+  inspectModelBBtn: $("inspectModelBBtn"),
+  resetChallengeBtn: $("resetChallengeBtn"),
   statAccuracy: $("statAccuracy"),
   statCorrect: $("statCorrect"),
   statSameSource: $("statSameSource"),
@@ -111,37 +140,35 @@ const els = {
   batchError: $("batchError"),
   auditChartCanvas: $("auditChartCanvas"),
   batchTableWrap: $("batchTableWrap"),
+  runRandBtn: $("runRandBtn"),
+  randSummary: $("randSummary"),
+  randCanvas: $("randCanvas"),
   exportBtn: $("exportBtn"),
   importBtn: $("importBtn"),
   tamperDemoBtn: $("tamperDemoBtn"),
+  copyLinkBtn: $("copyLinkBtn"),
+  copyLinkStatus: $("copyLinkStatus"),
   importInput: $("importInput"),
   importResult: $("importResult"),
+  loadLeakySplitBtn: $("loadLeakySplitBtn"),
+  loadCleanSplitBtn: $("loadCleanSplitBtn"),
+  runSplitAuditBtn: $("runSplitAuditBtn"),
+  uploadSplitBtn: $("uploadSplitBtn"),
+  downloadGroupSplitBtn: $("downloadGroupSplitBtn"),
+  splitAuditFile: $("splitAuditFile"),
+  splitAuditInput: $("splitAuditInput"),
+  splitAuditError: $("splitAuditError"),
+  splitAuditMetrics: $("splitAuditMetrics"),
+  splitAuditPairs: $("splitAuditPairs"),
 };
-
-// Deterministic palette: pixel value 0..63 -> hue 155..218.
-function hslToRgb(h, s, l) {
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = l - c / 2;
-  let r = 0, g = 0, b = 0;
-  if (h < 60) [r, g, b] = [c, x, 0];
-  else if (h < 120) [r, g, b] = [x, c, 0];
-  else if (h < 180) [r, g, b] = [0, c, x];
-  else if (h < 240) [r, g, b] = [0, x, c];
-  else if (h < 300) [r, g, b] = [x, 0, c];
-  else [r, g, b] = [c, 0, x];
-  return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
-}
-const PALETTE = Array.from({ length: 64 }, (_, v) => {
-  const [r, g, b] = hslToRgb(155 + v, 0.28, 0.30 + v * 0.0062);
-  return `rgb(${r},${g},${b})`;
-});
 
 const state = {
   conditionId: "overlap80",
   selectedTest: 0,
   gridView: "accuracy",
   showAltCrop: false,
+  challengeChoice: null,
+  randActive: false,
   flipTrainIndex: null,
   pendingTrainIndex: null,
   pendingForecast: null,
@@ -152,6 +179,29 @@ let experiment = createExperiment({ pixelSeed: 1, labelRound: 0 });
 let baselineResult = null;
 let baselineAudit = null;
 let currentResult = null;
+let latestRandResult = null;
+let latestCustomSplitRecords = null;
+
+// Cache clean baseline runs per (pixelSeed, labelRound) so toggling views or
+// switching conditions avoids recomputing all six conditions redundantly.
+const baselineCache = new Map();
+let cachedExpKey = "";
+
+function ensureCacheKey() {
+  const key = `${experiment.pixelSeed}:${experiment.labelRound}`;
+  if (key !== cachedExpKey) {
+    baselineCache.clear();
+    cachedExpKey = key;
+  }
+}
+
+function getCachedBaseline(conditionId) {
+  ensureCacheKey();
+  if (!baselineCache.has(conditionId)) {
+    baselineCache.set(conditionId, experiment.run(conditionId));
+  }
+  return baselineCache.get(conditionId);
+}
 
 // Live multi-seed reproduction state.
 let activeWorker = null;
@@ -200,137 +250,6 @@ function clearFlipState({ reason = null } = {}) {
   resetFlipRowForm();
 }
 
-function drawCrop(canvas, pixels) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  for (let y = 0; y < 10; y++) {
-    for (let x = 0; x < 10; x++) {
-      ctx.fillStyle = PALETTE[pixels[y * 10 + x]];
-      ctx.fillRect(x, y, 1, 1);
-    }
-  }
-}
-
-function drawSourceStrip(model) {
-  const canvas = els.sourceCanvas;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  ctx.textBaseline = "alphabetic";
-
-  const drawWindow = (ox, oy, s, rect, color) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(ox + rect.x * s + 2, oy + rect.y * s + 2, rect.w * s - 4, rect.h * s - 4);
-  };
-  const drawStrip = (sourceId, ox, oy, s) => {
-    const pixels = experiment.sources[sourceId].pixels;
-    for (let y = 0; y < 10; y++) {
-      for (let x = 0; x < 20; x++) {
-        ctx.fillStyle = PALETTE[pixels[y * 20 + x]];
-        ctx.fillRect(ox + x * s, oy + y * s, s, s);
-      }
-    }
-  };
-  const hatch = (ox, oy, s, rect) => {
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(ox + rect.x * s, oy + rect.y * s, rect.w * s, rect.h * s);
-    ctx.clip();
-    ctx.strokeStyle = "rgba(24,34,46,0.65)";
-    ctx.lineWidth = 2;
-    const x0 = ox + rect.x * s;
-    const y0 = oy + rect.y * s;
-    const x1 = x0 + rect.w * s;
-    const y1 = y0 + rect.h * s;
-    for (let d = -rect.h * s; d < rect.w * s + rect.h * s; d += 7) {
-      ctx.beginPath();
-      ctx.moveTo(x0 + d, y1);
-      ctx.lineTo(x0 + d + rect.h * s, y0);
-      ctx.stroke();
-    }
-    ctx.restore();
-  };
-
-  const layout = sourceStripLayout(model.sameSourceChosen);
-  if (layout.mode === "same") {
-    ctx.fillStyle = "#33414f";
-    ctx.font = "bold 12px system-ui, sans-serif";
-    ctx.fillText(`SOURCE #${model.testEntry.sourceId + 1} (20 x 10)`, layout.labelX, layout.labelY);
-    drawStrip(model.testEntry.sourceId, layout.stripX, layout.stripY, layout.scale);
-    drawWindow(layout.stripX, layout.stripY, layout.scale, model.testEntry.rect, "#1757a8");
-    drawWindow(layout.stripX, layout.stripY, layout.scale, model.chosenEntry.rect, "#d95f06");
-    if (model.sharedPixelsWithChosen > 0) {
-      const ix = Math.max(model.testEntry.rect.x, model.chosenEntry.rect.x);
-      const iw = Math.min(
-        model.testEntry.rect.x + model.testEntry.rect.w,
-        model.chosenEntry.rect.x + model.chosenEntry.rect.w,
-      ) - ix;
-      if (iw > 0) hatch(layout.stripX, layout.stripY, layout.scale, { x: ix, y: 0, w: iw, h: 10 });
-    }
-  } else {
-    ctx.font = "bold 11px system-ui, sans-serif";
-    ctx.fillStyle = "#1757a8";
-    ctx.fillText(`TEST SOURCE #${model.testEntry.sourceId + 1}`, layout.testLabelX, layout.testLabelY);
-    drawStrip(model.testEntry.sourceId, layout.testStripX, layout.testStripY, layout.scale);
-    drawWindow(layout.testStripX, layout.testStripY, layout.scale, model.testEntry.rect, "#1757a8");
-    ctx.fillStyle = "#d95f06";
-    ctx.fillText(`TRAIN SOURCE #${model.chosenEntry.sourceId + 1}`, layout.trainLabelX, layout.trainLabelY);
-    drawStrip(model.chosenEntry.sourceId, layout.trainStripX, layout.trainStripY, layout.scale);
-    drawWindow(layout.trainStripX, layout.trainStripY, layout.scale, model.chosenEntry.rect, "#d95f06");
-  }
-}
-
-function drawHistogram(testPixels, trainPixels) {
-  const canvas = els.histCanvas;
-  const ctx = canvas.getContext("2d");
-  const model = histogramChartModel(testPixels, trainPixels);
-  els.histCaption.textContent =
-    `64 colour bins (0–63) · blue = test tile, orange = chosen train crop · squared Euclidean distance = ${model.distance}`;
-  if (!ctx) return;
-
-  const w = canvas.width;
-  const h = canvas.height;
-  const padTop = 8;
-  const padBottom = 14;
-  const innerH = h - padTop - padBottom;
-  const slotW = w / model.bins;
-
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle baseline.
-  ctx.strokeStyle = "#d7ccb5";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(0, h - padBottom + 0.5);
-  ctx.lineTo(w, h - padBottom + 0.5);
-  ctx.stroke();
-
-  for (let b = 0; b < model.bins; b++) {
-    const x = b * slotW;
-    const tVal = model.testHist[b];
-    const rVal = model.trainHist[b];
-    if (tVal > 0) {
-      const barH = (tVal / model.maxBin) * innerH;
-      ctx.fillStyle = "#1757a8";
-      ctx.fillRect(x + 0.5, h - padBottom - barH, Math.max(1.5, slotW * 0.44), barH);
-    }
-    if (rVal > 0) {
-      const barH = (rVal / model.maxBin) * innerH;
-      ctx.fillStyle = "#d95f06";
-      ctx.fillRect(x + slotW * 0.48, h - padBottom - barH, Math.max(1.5, slotW * 0.44), barH);
-    }
-  }
-
-  ctx.fillStyle = "#5d6b78";
-  ctx.font = "10px system-ui, sans-serif";
-  ctx.fillText("0", 4, h - 2);
-  ctx.fillText("bin", w / 2 - 8, h - 2);
-  ctx.fillText("63", w - 16, h - 2);
-}
-
 function factRowNode(label, valueNodes) {
   const row = el("div", "fact");
   const dt = el("dt", "", label);
@@ -340,6 +259,26 @@ function factRowNode(label, valueNodes) {
   else dd.append(valueNodes);
   row.append(dt, dd);
   return row;
+}
+
+function renderChallenge() {
+  const model = buildBlindChallengeModel(
+    getCachedBaseline("overlap80"),
+    getCachedBaseline("unseen"),
+  );
+  els.challengeAccA.textContent = model.modelA.accuracy;
+  els.challengeAccB.textContent = model.modelB.accuracy;
+  els.trustModelABtn.setAttribute("aria-pressed", String(state.challengeChoice === "A"));
+  els.trustModelBBtn.setAttribute("aria-pressed", String(state.challengeChoice === "B"));
+  els.trustNeitherBtn.setAttribute("aria-pressed", String(state.challengeChoice === "neither"));
+
+  if (state.challengeChoice === null) {
+    els.challengeReveal.hidden = true;
+    els.challengeRevealText.textContent = "";
+  } else {
+    els.challengeReveal.hidden = false;
+    els.challengeRevealText.textContent = model.revealForChoice(state.challengeChoice);
+  }
 }
 
 function renderHero() {
@@ -408,6 +347,10 @@ function renderAuditPanel(audit) {
       : `${audit.changedCount} of ${audit.total} predictions changed (${dropSign} pp). Placebo changed ${audit.placeboChangedCount} of ${audit.total}.`;
 
   els.inspectAffectedBtn.disabled = audit.changedCount === 0;
+  els.inspectAffectedBtn.textContent =
+    audit.changedCount === 0
+      ? "No predictions changed (0)"
+      : `Inspect affected predictions (${audit.changedCount})`;
 }
 
 function renderTileAudit(audit) {
@@ -444,9 +387,17 @@ function renderTileAudit(audit) {
   els.altCropPanel.hidden = !state.showAltCrop;
   if (state.showAltCrop && altEntry) {
     drawCrop(els.altCanvas, altEntry.pixels);
+    let note;
+    if (row.excludedIndex === null) {
+      note = " (same as original — no same-source row exists)";
+    } else if (row.excludedNeighbour === row.originalNeighbour) {
+      note = " (same as original — the excluded same-source row was not the nearest neighbour)";
+    } else {
+      const deltaD = row.excludedDistance - row.originalDistance;
+      note = ` (Δd = ${deltaD >= 0 ? "+" : ""}${deltaD} vs original neighbour)`;
+    }
     els.altCropCaption.textContent =
-      `Train #${altEntry.index + 1} · source #${altEntry.sourceId + 1} · label ${baselineResult.trainLabels[altEntry.index]} · distance ${row.excludedDistance}` +
-      (row.excludedIndex === null ? " (same as original — no same-source row exists)" : "");
+      `Train #${altEntry.index + 1} · source #${altEntry.sourceId + 1} · label ${baselineResult.trainLabels[altEntry.index]} · distance ${row.excludedDistance}${note}`;
   }
 }
 
@@ -462,8 +413,13 @@ function renderInspector() {
   els.trainCaption.textContent =
     `Train #${model.chosenIndex + 1} · source #${model.chosenEntry.sourceId + 1} · label ${model.chosenLabel}` +
     (model.chosenLabelFlipped ? " (flipped by you)" : "");
-  drawSourceStrip(model);
-  drawHistogram(model.testEntry.pixels, model.chosenEntry.pixels);
+  drawSourceStrip(els.sourceCanvas, experiment.sources, model);
+
+  const histModel = histogramChartModel(model.testEntry.pixels, model.chosenEntry.pixels);
+  drawHistogram(els.histCanvas, histModel);
+  els.histCaption.textContent =
+    `64 colour bins (0–63) · blue = test tile, orange = chosen train crop · squared Euclidean distance = ${histModel.distance}`;
+
   renderTileAudit(baselineAudit);
 
   els.sourceCaption.textContent = model.sameSourceChosen
@@ -631,10 +587,7 @@ function buildGrid(result, audit) {
       const meta = ATTRIBUTION_META[attr];
       cls += ` attr-${attr}`;
       badge.textContent = meta.badge;
-      btn.setAttribute(
-        "aria-label",
-        `Test tile ${i + 1}: ${meta.label}. Activate to inspect.`,
-      );
+      btn.setAttribute("aria-label", `Test tile ${i + 1}: ${meta.label}. Activate to inspect.`);
     } else {
       badge.className = "badge " + (result.correct[i] ? "badge-ok" : "badge-bad");
       badge.textContent = result.correct[i] ? "✓" : "✗";
@@ -677,7 +630,7 @@ function updateSelectionClasses() {
 
 function buildCompareBars() {
   const buttons = CONDITIONS.map((condition) => {
-    const result = experiment.run(condition.id);
+    const result = getCachedBaseline(condition.id);
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "compare-row";
@@ -710,125 +663,19 @@ function buildCompareBars() {
   els.compareBars.replaceChildren(...buttons);
 }
 
-function drawAuditChart(summary) {
-  const canvas = els.auditChartCanvas;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  const layout = auditChartLayout(canvas.width, canvas.height);
-
-  ctx.fillStyle = "#ffffff";
-  ctx.fillRect(0, 0, layout.width, layout.height);
-
-  // Horizontal grid lines (40%, 50% chance, 60%, 80%, 100%).
-  ctx.font = "11px system-ui, sans-serif";
-  ctx.textBaseline = "middle";
-  for (const pct of [40, 50, 60, 80, 100]) {
-    const y = layout.yForPct(pct);
-    ctx.save();
-    ctx.strokeStyle = pct === 50 ? "#64748b" : "#e5decb";
-    ctx.lineWidth = pct === 50 ? 1.5 : 1;
-    if (pct === 50) ctx.setLineDash([5, 5]);
-    ctx.beginPath();
-    ctx.moveTo(layout.plotLeft, y);
-    ctx.lineTo(layout.plotRight, y);
-    ctx.stroke();
-    ctx.restore();
-    ctx.fillStyle = pct === 50 ? "#334155" : "#5d6b78";
-    ctx.textAlign = "right";
-    ctx.fillText(`${pct}%`, layout.plotLeft - 8, y);
-  }
-
-  // Vertical divider isolating Unseen from same-source conditions.
-  ctx.save();
-  ctx.strokeStyle = "#cbd5e1";
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath();
-  ctx.moveTo(layout.dividerX, layout.plotTop);
-  ctx.lineTo(layout.dividerX, layout.plotBottom);
-  ctx.stroke();
-  ctx.restore();
-
-  // Axes labels.
-  ctx.fillStyle = "#334155";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  for (const cid of [...layout.overlapConditionIds, layout.unseenConditionId]) {
-    const cond = CONDITIONS.find((c) => c.id === cid);
-    const x = layout.xForCondition(cid);
-    ctx.fillText(cond.shortLabel, x, layout.plotBottom + 10);
-  }
-  ctx.fillStyle = "#5d6b78";
-  ctx.font = "10.5px system-ui, sans-serif";
-  ctx.fillText("Same-source overlap", (layout.plotLeft + layout.dividerX) / 2, layout.plotBottom + 30);
-  ctx.fillText("Disjoint", layout.unseenX, layout.plotBottom + 30);
-
-  // Legend at top.
-  const series = [
-    { key: "baselinePct", label: "Baseline", color: "#1757a8", marker: "circle", width: 3.5, dash: [] },
-    { key: "placeboPct", label: "Placebo excluded", color: "#64748b", marker: "square", width: 2, dash: [6, 4] },
-    { key: "excludedPct", label: "Same-source excluded", color: "#7c3aed", marker: "diamond", width: 2.5, dash: [] },
-  ];
-  let lx = layout.plotLeft;
-  ctx.font = "11px system-ui, sans-serif";
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
-  for (const s of series) {
-    ctx.fillStyle = s.color;
-    ctx.fillRect(lx, 10, 10, 10);
-    ctx.fillStyle = "#18222e";
-    ctx.fillText(s.label, lx + 15, 15);
-    lx += ctx.measureText(s.label).width + 34;
-  }
-
-  if (!summary || summary.length === 0) {
-    ctx.fillStyle = "#5d6b78";
-    ctx.textAlign = "center";
-    ctx.font = "13px system-ui, sans-serif";
-    ctx.fillText("Press 'Run 100 experiments' to plot live results", layout.plotLeft + layout.plotWidth / 2, layout.plotTop + layout.plotHeight / 2);
+function renderRandomization() {
+  if (!state.randActive || !baselineResult || !baselineAudit) {
+    drawRandomizationChart(els.randCanvas, null);
     return;
   }
-
-  const byId = new Map(summary.map((s) => [s.conditionId, s]));
-  for (const s of series) {
-    ctx.save();
-    ctx.strokeStyle = s.color;
-    ctx.lineWidth = s.width;
-    ctx.setLineDash(s.dash);
-    ctx.beginPath();
-    layout.overlapConditionIds.forEach((cid, idx) => {
-      const entry = byId.get(cid);
-      const x = layout.xForCondition(cid);
-      const y = layout.yForPct(entry ? entry[s.key] : 50);
-      if (idx === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-    ctx.stroke();
-    ctx.restore();
-
-    // Draw markers on all six conditions (unseen plotted separately past divider).
-    for (const cid of [...layout.overlapConditionIds, layout.unseenConditionId]) {
-      const entry = byId.get(cid);
-      if (!entry) continue;
-      const x = layout.xForCondition(cid);
-      const y = layout.yForPct(entry[s.key]);
-      ctx.fillStyle = s.color;
-      if (s.marker === "square") {
-        ctx.fillRect(x - 4, y - 4, 8, 8);
-      } else if (s.marker === "diamond") {
-        ctx.beginPath();
-        ctx.moveTo(x, y - 5);
-        ctx.lineTo(x + 5, y);
-        ctx.lineTo(x, y + 5);
-        ctx.lineTo(x - 5, y);
-        ctx.closePath();
-        ctx.fill();
-      } else {
-        ctx.beginPath();
-        ctx.arc(x, y, 4.2, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-  }
+  const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+  latestRandResult = runLabelRandomization(baselineResult, baselineAudit, { rounds: 1000, startRound: 0 });
+  const elapsedMs = Math.max(1, Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - t0));
+  drawRandomizationChart(els.randCanvas, latestRandResult);
+  els.randSummary.textContent =
+    `Seed ${latestRandResult.pixelSeed}, ${baselineResult.condition.label} (${latestRandResult.rounds.toLocaleString("en-US")} label rounds, ${elapsedMs} ms): ` +
+    `baseline mean ${latestRandResult.origMeanPct}% (range ${latestRandResult.origMin}–${latestRandResult.origMax}/64, ${latestRandResult.origPerfectCount} perfect) vs ` +
+    `same-source excluded mean ${latestRandResult.exclMeanPct}% (range ${latestRandResult.exclMin}–${latestRandResult.exclMax}/64, ${latestRandResult.exclPerfectCount} perfect).`;
 }
 
 function renderBatchTable(summary) {
@@ -840,7 +687,16 @@ function renderBatchTable(summary) {
   const table = el("table", "live-table");
   const thead = el("thead");
   const headRow = el("tr");
-  for (const h of ["Condition", "Seeds", "Baseline", "Same-source excluded", "Placebo", "Changed", "Drop (pp)"]) {
+  for (const h of [
+    "Condition",
+    "Seeds",
+    "Baseline",
+    "Same-source excluded",
+    "Placebo",
+    "Changed",
+    "Drop (pp)",
+    "Per-seed range (/64)",
+  ]) {
     headRow.append(el("th", "", h));
   }
   thead.append(headRow);
@@ -855,6 +711,7 @@ function renderBatchTable(summary) {
       el("td", "", `${s.placeboCorrect.toLocaleString("en-US")}/${s.totalPredictions.toLocaleString("en-US")} (${s.placeboPct}%)`),
       el("td", "", s.changedCount.toLocaleString("en-US")),
       el("td", "", s.dropPP.toFixed(2)),
+      el("td", "", `${s.baselineMin}–${s.baselineMax} → ${s.excludedMin}–${s.excludedMax}`),
     );
     tbody.append(tr);
   }
@@ -866,13 +723,14 @@ function renderBatchTable(summary) {
 function renderAll() {
   const activeConditionInBars =
     typeof document !== "undefined" && els.compareBars.contains(document.activeElement);
-  baselineResult = experiment.run(state.conditionId);
+  baselineResult = getCachedBaseline(state.conditionId);
   baselineAudit = runLeakageAudit(baselineResult);
   currentResult =
     state.flipTrainIndex === null
       ? baselineResult
       : experiment.run(state.conditionId, { flipTrainIndex: state.flipTrainIndex });
 
+  renderChallenge();
   renderHero();
   renderAuditPanel(baselineAudit);
 
@@ -900,6 +758,7 @@ function renderAll() {
   }
   highlightAffected();
   renderInspector();
+  renderRandomization();
   syncUrl();
 }
 
@@ -1020,6 +879,24 @@ function renderImportStatus(badgeClass, badgeText, nodes) {
   const badge = el("span", badgeClass, badgeText);
   els.importResult.replaceChildren(badge, document.createTextNode(" "), ...nodes);
 }
+
+// ---- Blind Leakage Challenge ---------------------------------------------
+function setChallengeChoice(choice) {
+  state.challengeChoice = choice;
+  renderChallenge();
+}
+els.trustModelABtn.addEventListener("click", () => setChallengeChoice("A"));
+els.trustModelBBtn.addEventListener("click", () => setChallengeChoice("B"));
+els.trustNeitherBtn.addEventListener("click", () => setChallengeChoice("neither"));
+els.resetChallengeBtn.addEventListener("click", () => setChallengeChoice(null));
+els.inspectModelABtn.addEventListener("click", () => {
+  setCondition("overlap80");
+  els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+els.inspectModelBBtn.addEventListener("click", () => {
+  setCondition("unseen");
+  els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+});
 
 // ---- Guided presets & hero CTA -------------------------------------------
 els.investigateBtn.addEventListener("click", () => {
@@ -1218,6 +1095,12 @@ els.undoFlipBtn.addEventListener("click", () => {
   els.flipPreviewBtn.focus();
 });
 
+// ---- 1,000-round label randomization -------------------------------------
+els.runRandBtn.addEventListener("click", () => {
+  state.randActive = true;
+  renderRandomization();
+});
+
 // ---- Browser 100-seed batch runner ---------------------------------------
 function stopBatchHandles() {
   if (activeWorker) {
@@ -1239,12 +1122,13 @@ function finishBatchUi(statusText) {
   els.batchStatus.textContent = statusText;
 }
 
-function applyBatchProgress(completed, total, summary) {
+function applyBatchProgress(completed, total, summary, labelRound) {
   els.batchProgress.max = total;
   els.batchProgress.value = completed;
-  els.batchStatus.textContent = `Running seed ${completed} / ${total} (${completed * 6 * 64} queries across 3 protocols)...`;
+  els.batchStatus.textContent =
+    `Label round ${labelRound + 1} · seed ${completed} / ${total} (${(completed * 6 * 64).toLocaleString("en-US")} queries across 3 protocols)...`;
   latestBatchSummary = summary;
-  drawAuditChart(summary);
+  drawAuditChart(els.auditChartCanvas, summary);
   renderBatchTable(summary);
 }
 
@@ -1271,9 +1155,11 @@ function runFallbackBatch(seedCount, labelRound) {
       }
       const completed = seed - 1;
       const summary = summarizeAuditBatch(batchRows);
-      applyBatchProgress(completed, seedCount, summary);
+      applyBatchProgress(completed, seedCount, summary, labelRound);
       if (completed >= seedCount) {
-        finishBatchUi(`Done: ${seedCount} seeds (${seedCount * 6 * 64} test queries × 3 protocols).`);
+        finishBatchUi(
+          `Done (label round ${labelRound + 1}): ${seedCount} seeds (${(seedCount * 6 * 64).toLocaleString("en-US")} test queries × 3 protocols).`,
+        );
       } else {
         fallbackTimer = setTimeout(step, 0);
       }
@@ -1298,9 +1184,10 @@ function startBatchRun(seedCount = 100) {
   els.exportCsvBtn.disabled = true;
   els.batchProgress.max = seedCount;
   els.batchProgress.value = 0;
-  els.batchStatus.textContent = `Starting ${seedCount} experiments (label round ${experiment.labelRound + 1})...`;
 
   const labelRound = experiment.labelRound;
+  els.batchStatus.textContent = `Starting ${seedCount} experiments (label round ${labelRound + 1})...`;
+
   if (typeof Worker === "function") {
     try {
       const worker = new Worker(new URL("./audit-worker.mjs", import.meta.url), { type: "module" });
@@ -1308,11 +1195,13 @@ function startBatchRun(seedCount = 100) {
       worker.onmessage = ({ data }) => {
         if (!batchRunning) return;
         if (data.type === "progress") {
-          applyBatchProgress(data.completed, data.total, data.summary);
+          applyBatchProgress(data.completed, data.total, data.summary, labelRound);
         } else if (data.type === "complete") {
           batchRows = data.rows;
-          applyBatchProgress(data.seedCount, data.seedCount, data.summary);
-          finishBatchUi(`Done: ${data.seedCount} seeds (${(data.seedCount * 6 * 64).toLocaleString("en-US")} test queries × 3 protocols).`);
+          applyBatchProgress(data.seedCount, data.seedCount, data.summary, labelRound);
+          finishBatchUi(
+            `Done (label round ${labelRound + 1}): ${data.seedCount} seeds (${(data.seedCount * 6 * 64).toLocaleString("en-US")} test queries × 3 protocols).`,
+          );
         } else if (data.type === "error") {
           els.batchError.textContent = `Worker error: ${data.message}`;
           els.batchError.hidden = false;
@@ -1361,7 +1250,7 @@ els.exportCsvBtn.addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
-// ---- Export / verify / tamper demo ---------------------------------------
+// ---- Export / verify / tamper demo / share link --------------------------
 function currentEvidenceObject() {
   return buildEvidence(experiment, currentResult, {
     forecast: state.flipOutcome ? state.flipOutcome.forecast : null,
@@ -1412,6 +1301,20 @@ els.tamperDemoBtn.addEventListener("click", () => {
       ),
     ]);
   }
+});
+
+els.copyLinkBtn.addEventListener("click", async () => {
+  const url = window.location.href;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(url);
+      els.copyLinkStatus.textContent = "Link copied.";
+      return;
+    }
+  } catch {
+    // Fallback below.
+  }
+  els.copyLinkStatus.textContent = `Copy from address bar: ${url}`;
 });
 
 els.importBtn.addEventListener("click", () => {
@@ -1485,6 +1388,141 @@ els.importInput.addEventListener("change", async () => {
   ]);
 });
 
+// ---- Custom split auditor ------------------------------------------------
+function clearSplitAuditError() {
+  els.splitAuditError.hidden = true;
+  els.splitAuditError.textContent = "";
+}
+
+function showSplitAuditError(message) {
+  els.splitAuditError.textContent = message;
+  els.splitAuditError.hidden = false;
+  els.splitAuditMetrics.replaceChildren();
+  els.splitAuditPairs.replaceChildren();
+  latestCustomSplitRecords = null;
+  els.downloadGroupSplitBtn.disabled = true;
+}
+
+function runCustomSplitAudit() {
+  clearSplitAuditError();
+  let records;
+  try {
+    records = parseSplitText(els.splitAuditInput.value);
+  } catch (err) {
+    showSplitAuditError(`Field "${err.field ?? "input"}": ${err.message}`);
+    return;
+  }
+
+  let report;
+  try {
+    report = auditCustomSplit(records);
+  } catch (err) {
+    showSplitAuditError(`Field "${err.field ?? "split"}": ${err.message}`);
+    return;
+  }
+
+  latestCustomSplitRecords = records;
+  els.downloadGroupSplitBtn.disabled = report.uniqueSources < 2;
+
+  const metricCard = (label, value) => {
+    const card = el("div", "split-metric");
+    card.append(el("span", "", label), el("strong", "", value));
+    return card;
+  };
+  els.splitAuditMetrics.replaceChildren(
+    metricCard("Test samples", String(report.testCount)),
+    metricCard("Shared-source test", `${report.sharedSourceTestCount} (${report.sharedSourceRatePct}%)`),
+    metricCard("Overlapping test", `${report.overlappingTestCount} (${report.overlappingRatePct}%)`),
+    metricCard("Max overlap", `${report.maxOverlapPct}%`),
+  );
+
+  if (report.overlappingPairs.length === 0) {
+    els.splitAuditPairs.replaceChildren(
+      el(
+        "p",
+        "panel-sub",
+        report.sharedSourceTestCount === 0
+          ? "No shared sources and no overlapping pixels detected between train and test."
+          : `No overlapping pixels, though ${report.sharedSourceTestCount} test sample(s) share a source_id with training (${report.sharedSourceIds.join(", ")}).`,
+      ),
+    );
+    return;
+  }
+
+  const table = el("table", "live-table");
+  const thead = el("thead");
+  const hr = el("tr");
+  for (const h of ["Source", "Test sample", "Train sample", "Shared pixels", "Overlap (%)"]) {
+    hr.append(el("th", "", h));
+  }
+  thead.append(hr);
+  const tbody = el("tbody");
+  for (const p of report.overlappingPairs.slice(0, 20)) {
+    const tr = el("tr");
+    tr.append(
+      el("td", "", p.sourceId),
+      el("td", "", p.testSampleId),
+      el("td", "", p.trainSampleId),
+      el("td", "", `${p.sharedPixels} / ${p.testArea}`),
+      el("td", "", `${p.overlapPct}%`),
+    );
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  els.splitAuditPairs.replaceChildren(table);
+}
+
+els.loadLeakySplitBtn.addEventListener("click", () => {
+  els.splitAuditInput.value = SAMPLE_SPLITS.leaky;
+  runCustomSplitAudit();
+});
+
+els.loadCleanSplitBtn.addEventListener("click", () => {
+  els.splitAuditInput.value = SAMPLE_SPLITS.clean;
+  runCustomSplitAudit();
+});
+
+els.runSplitAuditBtn.addEventListener("click", runCustomSplitAudit);
+
+els.uploadSplitBtn.addEventListener("click", () => {
+  els.splitAuditFile.click();
+});
+
+els.splitAuditFile.addEventListener("change", async () => {
+  const file = els.splitAuditFile.files && els.splitAuditFile.files[0];
+  els.splitAuditFile.value = "";
+  if (!file) return;
+  if (file.size > SPLIT_AUDIT_MAX_BYTES) {
+    showSplitAuditError(
+      `Field "file": file is ${file.size.toLocaleString("en-US")} bytes, exceeding the ${SPLIT_AUDIT_MAX_BYTES.toLocaleString("en-US")}-byte limit.`,
+    );
+    return;
+  }
+  els.splitAuditInput.value = await file.text();
+  runCustomSplitAudit();
+});
+
+els.downloadGroupSplitBtn.addEventListener("click", () => {
+  if (!latestCustomSplitRecords) return;
+  let grouped;
+  try {
+    grouped = suggestGroupSplit(latestCustomSplitRecords);
+  } catch (err) {
+    showSplitAuditError(`Field "${err.field ?? "source_id"}": ${err.message}`);
+    return;
+  }
+  const csv = formatSplitCsv(grouped);
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "pixel-alibi-group-split.csv";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
 // Open the experiment described by the URL (if any) instead of always seed 1.
 const initial = parseQuery(window.location.search);
 loadExperiment({
@@ -1496,4 +1534,4 @@ loadExperiment({
   view: initial.view ?? "accuracy",
 });
 renderAll();
-drawAuditChart(latestBatchSummary);
+drawAuditChart(els.auditChartCanvas, latestBatchSummary);

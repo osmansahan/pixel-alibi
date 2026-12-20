@@ -37,6 +37,38 @@
       <div class="preset-row" id="presetRow" role="group" aria-label="Guided scenarios"></div>
     </div>
 
+    <div class="panel challenge-card" id="challengeCard" aria-labelledby="challengeHeading">
+      <div class="panel-head">
+        <h2 id="challengeHeading">Quick blind test: which model would you trust?</h2>
+        <p class="panel-sub">Both models see the same locked 64 test tiles, 128 training rows, and 1-NN histogram classifier. Only the split differs.</p>
+      </div>
+      <div class="challenge-grid">
+        <div class="challenge-model">
+          <span class="challenge-tag">Model A</span>
+          <strong class="challenge-acc" id="challengeAccA">—</strong>
+          <span class="challenge-meta">128 train / 64 test &middot; 1-NN</span>
+        </div>
+        <div class="challenge-model">
+          <span class="challenge-tag">Model B</span>
+          <strong class="challenge-acc" id="challengeAccB">—</strong>
+          <span class="challenge-meta">128 train / 64 test &middot; 1-NN</span>
+        </div>
+      </div>
+      <div class="btn-row">
+        <button type="button" class="btn" id="trustModelABtn">Trust Model A</button>
+        <button type="button" class="btn" id="trustModelBBtn">Trust Model B</button>
+        <button type="button" class="btn btn-ghost" id="trustNeitherBtn">Neither &mdash; inspect the data</button>
+      </div>
+      <div id="challengeReveal" class="challenge-reveal" aria-live="polite" hidden>
+        <p id="challengeRevealText"></p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-small" id="inspectModelABtn">Inspect Model A (80%)</button>
+          <button type="button" class="btn btn-small" id="inspectModelBBtn">Inspect Model B (Unseen)</button>
+          <button type="button" class="btn btn-small btn-ghost" id="resetChallengeBtn">Reset</button>
+        </div>
+      </div>
+    </div>
+
     <div class="stat-row">
       <div class="stat stat-main">
         <span class="stat-label">Accuracy</span>
@@ -231,6 +263,18 @@
     <div id="batchTableWrap" class="table-wrap" hidden></div>
   </section>
 
+  <section class="panel" id="randomizationPanel" aria-labelledby="randHeading">
+    <div class="panel-head">
+      <h2 id="randHeading">Label randomization test &mdash; 1,000 independent coin-flip rounds</h2>
+      <p class="panel-sub">Because images and neighbour choices never read labels, we can re-draw 1,000 independent label sets in milliseconds and compare the current baseline against same-source exclusion.</p>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-primary" id="runRandBtn">Run 1,000 label rounds (~25 ms)</button>
+    </div>
+    <p id="randSummary" class="audit-summary" aria-live="polite">Click &ldquo;Run 1,000 label rounds&rdquo; to test the current seed and condition across 1,000 fresh coin-flip label draws.</p>
+    <canvas id="randCanvas" width="720" height="220" class="chart-canvas" role="img" aria-label="1,000-round label randomization accuracy distribution chart"></canvas>
+  </section>
+
   <section class="panel" aria-labelledby="evidenceHeading">
     <h2 id="evidenceHeading">Export &amp; verify evidence</h2>
     <p class="panel-sub">An evidence file records the seeds, condition, crop windows, neighbours, distances, predictions and (on clean baselines) the counterfactual audit. The replay tool regenerates everything from the seeds and checks every field &mdash; schema v1 and v2 files are both supported.</p>
@@ -238,9 +282,29 @@
       <button type="button" class="btn btn-primary" id="exportBtn">Export evidence (.json)</button>
       <button type="button" class="btn btn-ghost" id="importBtn">Verify an evidence file</button>
       <button type="button" class="btn btn-ghost" id="tamperDemoBtn">Test a tampered copy</button>
+      <button type="button" class="btn btn-ghost" id="copyLinkBtn">Copy shareable link</button>
+      <span id="copyLinkStatus" class="control-note" role="status" aria-live="polite"></span>
       <input type="file" id="importInput" accept=".json,application/json" hidden>
     </div>
     <div id="importResult" class="import-result" aria-live="polite"></div>
+
+    <details class="reference split-audit-details" id="splitAuditDetails">
+      <summary>Audit your own split (CSV / JSON) &mdash; check real datasets for source overlap</summary>
+      <p class="panel-sub">Paste or upload crop windows with columns <code>sample_id,source_id,split,x,y,width,height</code> (or JSON objects). The auditor checks exact shared sources, overlapping pixel regions, and can export a disjoint source-grouped re-split CSV. <strong>Caveat:</strong> detecting shared sources flags leakage <em>risk</em>; it does not by itself prove how much a model&rsquo;s accuracy changed.</p>
+      <div class="btn-row">
+        <button type="button" class="btn btn-small" id="loadLeakySplitBtn">Load leaky example</button>
+        <button type="button" class="btn btn-small" id="loadCleanSplitBtn">Load clean example</button>
+        <button type="button" class="btn btn-small btn-primary" id="runSplitAuditBtn">Audit split</button>
+        <button type="button" class="btn btn-small btn-ghost" id="uploadSplitBtn">Upload CSV/JSON</button>
+        <button type="button" class="btn btn-small btn-ghost" id="downloadGroupSplitBtn" disabled>Export clean group-split CSV</button>
+        <input type="file" id="splitAuditFile" accept=".csv,.json,text/csv,application/json" hidden>
+      </div>
+      <label class="sr-only" for="splitAuditInput">Split CSV or JSON input</label>
+      <textarea id="splitAuditInput" class="split-textarea" rows="8" spellcheck="false" placeholder="sample_id,source_id,split,x,y,width,height&#10;s1,scene_01,train,0,0,100,100&#10;s2,scene_01,test,20,0,100,100"></textarea>
+      <p class="error" id="splitAuditError" role="alert" hidden></p>
+      <div id="splitAuditMetrics" class="split-metrics" aria-live="polite"></div>
+      <div id="splitAuditPairs" class="table-wrap"></div>
+    </details>
 
     <details class="reference">
       <summary>Precomputed reference tables &mdash; 100 seeds (label round 1)</summary>
