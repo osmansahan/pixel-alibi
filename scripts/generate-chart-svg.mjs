@@ -1,0 +1,118 @@
+// Generate docs/counterfactual-results.svg from the real 100-seed audit
+// (seeds 1..100, label round 0). Zero dependencies, zero hardcoded numbers.
+// Usage: node scripts/generate-chart-svg.mjs
+import { writeFileSync } from "node:fs";
+import { createExperiment } from "../src/experiment.mjs";
+import { CONDITIONS } from "../src/split.mjs";
+import { runLeakageAudit, summarizeAuditBatch } from "../src/audit.mjs";
+import { auditChartLayout } from "../src/ui.mjs";
+
+const rows = [];
+for (let seed = 1; seed <= 100; seed++) {
+  const exp = createExperiment({ pixelSeed: seed, labelRound: 0 });
+  for (const condition of CONDITIONS) {
+    const audit = runLeakageAudit(exp.run(condition.id));
+    rows.push({
+      seed,
+      conditionId: condition.id,
+      total: audit.total,
+      baselineCorrect: audit.baselineCorrect,
+      excludedCorrect: audit.excludedCorrect,
+      placeboCorrect: audit.placeboCorrect,
+      changedCount: audit.changedCount,
+    });
+  }
+}
+
+const summary = summarizeAuditBatch(rows);
+const byId = new Map(summary.map((s) => [s.conditionId, s]));
+const W = 760;
+const H = 370;
+const layout = auditChartLayout(W, 340);
+
+const r2 = (n) => Math.round(n * 100) / 100;
+const polyline = (key) =>
+  layout.overlapConditionIds
+    .map((cid) => `${r2(layout.xForCondition(cid))},${r2(layout.yForPct(byId.get(cid)[key]))}`)
+    .join(" ");
+
+const gridLines = [30, 40, 50, 60, 80, 100]
+  .map((pct) => {
+    const y = r2(layout.yForPct(pct));
+    const dash = pct === 50 ? ' stroke-dasharray="5 5" stroke="#64748b" stroke-width="1.5"' : ' stroke="#e5decb" stroke-width="1"';
+    const label = `${pct}%`;
+    return [
+      `<line x1="${layout.plotLeft}" y1="${y}" x2="${layout.plotRight}" y2="${y}"${dash}/>`,
+      `<text x="${layout.plotLeft - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="${pct === 50 ? "#334155" : "#5d6b78"}">${label}</text>`,
+    ].join("");
+  })
+  .join("\n  ");
+
+const xLabels = [...layout.overlapConditionIds, layout.unseenConditionId]
+  .map((cid) => {
+    const cond = CONDITIONS.find((c) => c.id === cid);
+    return `<text x="${r2(layout.xForCondition(cid))}" y="${layout.plotBottom + 19}" text-anchor="middle" font-size="11.5" fill="#334155">${cond.shortLabel}</text>`;
+  })
+  .join("\n  ");
+
+const markers = (key, color, shape) =>
+  [...layout.overlapConditionIds, layout.unseenConditionId]
+    .map((cid) => {
+      const x = r2(layout.xForCondition(cid));
+      const y = r2(layout.yForPct(byId.get(cid)[key]));
+      if (shape === "square") {
+        return `<rect x="${r2(x - 4)}" y="${r2(y - 4)}" width="8" height="8" fill="${color}"/>`;
+      }
+      if (shape === "diamond") {
+        return `<polygon points="${x},${r2(y - 5.5)} ${r2(x + 5.5)},${y} ${x},${r2(y + 5.5)} ${r2(x - 5.5)},${y}" fill="${color}"/>`;
+      }
+      return `<circle cx="${x}" cy="${y}" r="4.5" fill="${color}"/>`;
+    })
+    .join("\n  ");
+
+const s80 = byId.get("overlap80");
+const sUnseen = byId.get("unseen");
+const x80 = r2(layout.xForCondition("overlap80"));
+const y80Base = r2(layout.yForPct(s80.baselinePct));
+const y80Excl = r2(layout.yForPct(s80.excludedPct));
+const fmtPct = (v) => `${v.toFixed(2).replace(/\.?0+$/, "")}%`;
+
+const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Counterfactual leakage audit across 100 seeds (6,400 predictions per condition)">
+  <rect width="${W}" height="${H}" rx="12" fill="#fffdf7" stroke="#ddd2bd"/>
+  <g font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
+  <text x="${layout.plotLeft}" y="18" font-size="13" font-weight="700" fill="#18222e">Pixel Alibi — Counterfactual Leakage Audit (100 seeds, 6,400 predictions per condition)</text>
+
+  ${gridLines}
+
+  <line x1="${r2(layout.dividerX)}" y1="${layout.plotTop}" x2="${r2(layout.dividerX)}" y2="${layout.plotBottom}" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/>
+  ${xLabels}
+  <text x="${r2((layout.plotLeft + layout.dividerX) / 2)}" y="${layout.plotBottom + 38}" text-anchor="middle" font-size="11" fill="#5d6b78">Same-source crop overlap</text>
+  <text x="${r2(layout.unseenX)}" y="${layout.plotBottom + 38}" text-anchor="middle" font-size="11" fill="#5d6b78">Disjoint</text>
+
+  <polyline fill="none" stroke="#1757a8" stroke-width="3.5" points="${polyline("baselinePct")}"/>
+  <polyline fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="6 4" points="${polyline("placeboPct")}"/>
+  <polyline fill="none" stroke="#7c3aed" stroke-width="2.5" points="${polyline("excludedPct")}"/>
+
+  ${markers("baselinePct", "#1757a8", "circle")}
+  ${markers("placeboPct", "#64748b", "square")}
+  ${markers("excludedPct", "#7c3aed", "diamond")}
+
+  <text x="${r2(x80 + 10)}" y="${r2(y80Base + 16)}" font-size="11" font-weight="700" fill="#1757a8">Baseline &amp; placebo: ${fmtPct(s80.baselinePct)}</text>
+  <text x="${r2(x80 + 10)}" y="${r2(y80Excl - 12)}" font-size="11" font-weight="700" fill="#7c3aed">Same-source excluded: ${fmtPct(s80.excludedPct)}</text>
+  <text x="${r2(layout.unseenX)}" y="${r2(layout.yForPct(sUnseen.baselinePct) - 14)}" text-anchor="middle" font-size="10.5" fill="#334155">${fmtPct(sUnseen.baselinePct)}</text>
+  <text x="${r2(layout.plotRight - 4)}" y="${r2(layout.yForPct(50) + 14)}" text-anchor="end" font-size="10" fill="#64748b">50% chance</text>
+
+  <g transform="translate(${r2(W / 2 - 175)}, ${H - 16})">
+    <rect x="0" y="-9" width="10" height="10" fill="#1757a8"/>
+    <text x="15" y="0" font-size="11" fill="#18222e">Baseline</text>
+    <rect x="82" y="-9" width="10" height="10" fill="#64748b"/>
+    <text x="97" y="0" font-size="11" fill="#18222e">Placebo excluded</text>
+    <rect x="208" y="-9" width="10" height="10" fill="#7c3aed"/>
+    <text x="223" y="0" font-size="11" fill="#18222e">Same-source excluded</text>
+  </g>
+  </g>
+</svg>
+`;
+
+writeFileSync("docs/counterfactual-results.svg", svg, "utf8");
+console.log("Wrote docs/counterfactual-results.svg", svg.length, "bytes");

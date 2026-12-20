@@ -5,6 +5,7 @@ import {
   affectedDisplay,
   ATTRIBUTION_META,
   auditChartLayout,
+  buildBlindChallengeModel,
   buildInspectorModel,
   buildQuery,
   classifyAttribution,
@@ -18,6 +19,7 @@ import {
   nextChangedTestIndex,
   parseQuery,
   pickUnusedTrainRow,
+  randomizationChartLayout,
   SOURCE_CANVAS_HEIGHT,
   SOURCE_CANVAS_WIDTH,
   sourceStripLayout,
@@ -262,4 +264,26 @@ test("parseQuery and buildQuery round-trip view=attribution while omitting defau
   assert.equal(buildQuery({ view: "attribution" }), "?view=attribution");
   assert.deepEqual({ ...parseQuery("?seed=3&view=attribution") }, { seed: 3, view: "attribution" });
   assert.deepEqual({ ...parseQuery("?seed=3&view=invalid") }, { seed: 3 });
+});
+
+test("randomizationChartLayout keeps all coordinates strictly within canvas bounds", () => {
+  const layout = randomizationChartLayout(720, 220, 64);
+  assert.ok(layout.xForCount(0) >= layout.plotLeft);
+  assert.ok(layout.xForCount(64) <= layout.plotRight);
+  assert.ok(layout.xForCount(32) > layout.xForCount(0) && layout.xForCount(32) < layout.xForCount(64));
+  assert.equal(layout.yForFreq(0, 100), layout.plotBottom);
+  assert.equal(layout.yForFreq(100, 100), layout.plotTop);
+  assert.ok(layout.yForFreq(50, 100) > layout.plotTop && layout.yForFreq(50, 100) < layout.plotBottom);
+});
+
+test("buildBlindChallengeModel derives live scores and honest reveal copy for each choice", () => {
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const model = buildBlindChallengeModel(exp.run("overlap80"), exp.run("unseen"));
+  assert.equal(model.modelA.accuracy, "100%");
+  assert.equal(model.modelA.sameSourceCount, 64);
+  assert.equal(model.modelB.accuracy, "54.69%");
+  assert.equal(model.modelB.sameSourceCount, 0);
+  assert.match(model.revealForChoice("A"), /Trap!/);
+  assert.match(model.revealForChoice("B"), /Good instinct/);
+  assert.match(model.revealForChoice("neither"), /Best scientific instinct/);
 });

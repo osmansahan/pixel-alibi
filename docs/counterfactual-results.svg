@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 370" width="760" height="370" role="img" aria-label="Counterfactual leakage audit across 100 seeds (6,400 predictions per condition)">
+  <rect width="760" height="370" rx="12" fill="#fffdf7" stroke="#ddd2bd"/>
+  <g font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
+  <text x="54" y="18" font-size="13" font-weight="700" fill="#18222e">Pixel Alibi — Counterfactual Leakage Audit (100 seeds, 6,400 predictions per condition)</text>
+
+  <line x1="54" y1="288" x2="736" y2="288" stroke="#e5decb" stroke-width="1"/><text x="46" y="292" text-anchor="end" font-size="11" fill="#5d6b78">30%</text>
+  <line x1="54" y1="250.86" x2="736" y2="250.86" stroke="#e5decb" stroke-width="1"/><text x="46" y="254.86" text-anchor="end" font-size="11" fill="#5d6b78">40%</text>
+  <line x1="54" y1="213.71" x2="736" y2="213.71" stroke-dasharray="5 5" stroke="#64748b" stroke-width="1.5"/><text x="46" y="217.71" text-anchor="end" font-size="11" fill="#334155">50%</text>
+  <line x1="54" y1="176.57" x2="736" y2="176.57" stroke="#e5decb" stroke-width="1"/><text x="46" y="180.57" text-anchor="end" font-size="11" fill="#5d6b78">60%</text>
+  <line x1="54" y1="102.29" x2="736" y2="102.29" stroke="#e5decb" stroke-width="1"/><text x="46" y="106.29" text-anchor="end" font-size="11" fill="#5d6b78">80%</text>
+  <line x1="54" y1="28" x2="736" y2="28" stroke="#e5decb" stroke-width="1"/><text x="46" y="32" text-anchor="end" font-size="11" fill="#5d6b78">100%</text>
+
+  <line x1="606.42" y1="28" x2="606.42" y2="288" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <text x="88.1" y="307" text-anchor="middle" font-size="11.5" fill="#334155">80%</text>
+  <text x="205.75" y="307" text-anchor="middle" font-size="11.5" fill="#334155">60%</text>
+  <text x="323.39" y="307" text-anchor="middle" font-size="11.5" fill="#334155">40%</text>
+  <text x="441.04" y="307" text-anchor="middle" font-size="11.5" fill="#334155">20%</text>
+  <text x="558.68" y="307" text-anchor="middle" font-size="11.5" fill="#334155">0%</text>
+  <text x="674.62" y="307" text-anchor="middle" font-size="11.5" fill="#334155">Unseen</text>
+  <text x="330.21" y="326" text-anchor="middle" font-size="11" fill="#5d6b78">Same-source crop overlap</text>
+  <text x="674.62" y="326" text-anchor="middle" font-size="11" fill="#5d6b78">Disjoint</text>
+
+  <polyline fill="none" stroke="#1757a8" stroke-width="3.5" points="88.1,28 205.75,29.45 323.39,99.02 441.04,194.1 558.68,212.79"/>
+  <polyline fill="none" stroke="#64748b" stroke-width="2" stroke-dasharray="6 4" points="88.1,28 205.75,29.45 323.39,98.76 441.04,193.62 558.68,212.97"/>
+  <polyline fill="none" stroke="#7c3aed" stroke-width="2.5" points="88.1,211.63 205.75,212.67 323.39,216.02 441.04,216.31 558.68,214.46"/>
+
+  <circle cx="88.1" cy="28" r="4.5" fill="#1757a8"/>
+  <circle cx="205.75" cy="29.45" r="4.5" fill="#1757a8"/>
+  <circle cx="323.39" cy="99.02" r="4.5" fill="#1757a8"/>
+  <circle cx="441.04" cy="194.1" r="4.5" fill="#1757a8"/>
+  <circle cx="558.68" cy="212.79" r="4.5" fill="#1757a8"/>
+  <circle cx="674.62" cy="216.17" r="4.5" fill="#1757a8"/>
+  <rect x="84.1" y="24" width="8" height="8" fill="#64748b"/>
+  <rect x="201.75" y="25.45" width="8" height="8" fill="#64748b"/>
+  <rect x="319.39" y="94.76" width="8" height="8" fill="#64748b"/>
+  <rect x="437.04" y="189.62" width="8" height="8" fill="#64748b"/>
+  <rect x="554.68" y="208.97" width="8" height="8" fill="#64748b"/>
+  <rect x="670.62" y="212.31" width="8" height="8" fill="#64748b"/>
+  <polygon points="88.1,206.13 93.6,211.63 88.1,217.13 82.6,211.63" fill="#7c3aed"/>
+  <polygon points="205.75,207.17 211.25,212.67 205.75,218.17 200.25,212.67" fill="#7c3aed"/>
+  <polygon points="323.39,210.52 328.89,216.02 323.39,221.52 317.89,216.02" fill="#7c3aed"/>
+  <polygon points="441.04,210.81 446.54,216.31 441.04,221.81 435.54,216.31" fill="#7c3aed"/>
+  <polygon points="558.68,208.96 564.18,214.46 558.68,219.96 553.18,214.46" fill="#7c3aed"/>
+  <polygon points="674.62,210.67 680.12,216.17 674.62,221.67 669.12,216.17" fill="#7c3aed"/>
+
+  <text x="98.1" y="44" font-size="11" font-weight="700" fill="#1757a8">Baseline &amp; placebo: 100%</text>
+  <text x="98.1" y="199.63" font-size="11" font-weight="700" fill="#7c3aed">Same-source excluded: 50.56%</text>
+  <text x="674.62" y="202.17" text-anchor="middle" font-size="10.5" fill="#334155">49.34%</text>
+  <text x="732" y="227.71" text-anchor="end" font-size="10" fill="#64748b">50% chance</text>
+
+  <g transform="translate(205, 354)">
+    <rect x="0" y="-9" width="10" height="10" fill="#1757a8"/>
+    <text x="15" y="0" font-size="11" fill="#18222e">Baseline</text>
+    <rect x="82" y="-9" width="10" height="10" fill="#64748b"/>
+    <text x="97" y="0" font-size="11" fill="#18222e">Placebo excluded</text>
+    <rect x="208" y="-9" width="10" height="10" fill="#7c3aed"/>
+    <text x="223" y="0" font-size="11" fill="#18222e">Same-source excluded</text>
+  </g>
+  </g>
+</svg>

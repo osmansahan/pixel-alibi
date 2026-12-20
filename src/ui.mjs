@@ -440,6 +440,84 @@ export function auditChartLayout(width = 720, height = 300) {
 }
 
 /**
+ * Pure geometry for the 1,000-round label randomization distribution chart.
+ * Maps discrete correct counts 0..total across the horizontal axis.
+ */
+export function randomizationChartLayout(width = 720, height = 220, total = 64) {
+  const pad = Object.freeze({ left: 48, right: 24, top: 30, bottom: 42 });
+  const plotLeft = pad.left;
+  const plotRight = width - pad.right;
+  const plotTop = pad.top;
+  const plotBottom = height - pad.bottom;
+  const plotWidth = plotRight - plotLeft;
+  const plotHeight = plotBottom - plotTop;
+  const slotWidth = plotWidth / (total + 1);
+
+  return Object.freeze({
+    width,
+    height,
+    total,
+    plotLeft,
+    plotRight,
+    plotTop,
+    plotBottom,
+    plotWidth,
+    plotHeight,
+    slotWidth,
+    xForCount(count) {
+      const clamped = Math.max(0, Math.min(total, count));
+      return plotLeft + clamped * slotWidth + slotWidth / 2;
+    },
+    yForFreq(freq, maxFreq) {
+      const denom = Math.max(1, maxFreq);
+      const clamped = Math.max(0, Math.min(denom, freq));
+      return plotBottom - (clamped / denom) * plotHeight;
+    },
+  });
+}
+
+/**
+ * View model for the anonymous Model A (80% overlap) vs Model B (Unseen)
+ * blind challenge — strictly derived from live baseline runs.
+ */
+export function buildBlindChallengeModel(overlap80Result, unseenResult) {
+  const aPct = formatPercent(overlap80Result.correctCount, overlap80Result.test.length);
+  const bPct = formatPercent(unseenResult.correctCount, unseenResult.test.length);
+  const aSame = overlap80Result.sameSourceCount;
+  const bSame = unseenResult.sameSourceCount;
+  const total = overlap80Result.test.length;
+
+  return Object.freeze({
+    modelA: Object.freeze({
+      accuracy: aPct,
+      correctCount: overlap80Result.correctCount,
+      sameSourceCount: aSame,
+      total,
+      trainCount: overlap80Result.train.length,
+    }),
+    modelB: Object.freeze({
+      accuracy: bPct,
+      correctCount: unseenResult.correctCount,
+      sameSourceCount: bSame,
+      total,
+      trainCount: unseenResult.train.length,
+    }),
+    revealForChoice(choice) {
+      const summary =
+        `Model A trained on crops sharing 80% of each test image (${aSame}/${total} same-source neighbours), so it scored ${aPct} on coin-flip labels. ` +
+        `Model B was evaluated on completely unseen sources (${bSame}/${total} same-source neighbours), exposing random-label chance at ${bPct}.`;
+      if (choice === "A") {
+        return `Trap! High accuracy fooled you — ${summary}`;
+      }
+      if (choice === "B") {
+        return `Good instinct — lower accuracy is more honest here. ${summary}`;
+      }
+      return `Best scientific instinct: neither score proves real skill until you inspect the split. ${summary}`;
+    },
+  });
+}
+
+/**
  * Return the next test index whose prediction changed under same-source
  * exclusion (wrapping around), or null if no predictions changed.
  */
