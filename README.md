@@ -4,22 +4,21 @@
 >
 > Across 6,400 predictions at 80% crop overlap, accuracy reaches **100%**. Excluding one unrelated training example (placebo) per query leaves accuracy at **100%**. Excluding the single example from the same source reduces it to **50.56%** (3,164 predictions changed).
 >
-> Every prediction can be inspected, attributed, flipped, reproduced live in your browser, and independently replayed.
+> Every prediction can be inspected, attributed, flipped, randomized across 1,000 label draws, reproduced live in your browser, and independently replayed.
+
+![Counterfactual leakage audit across 100 seeds (6,400 predictions per condition)](docs/counterfactual-results.svg)
 
 **Live demo:** *to be added after deployment — until then run it locally below.*
 
 ## Try it in 60 seconds
 
 1. Open the live demo (or run `node scripts/serve.mjs` below).
-2. Click **Investigate the leak →** to see the three-way counterfactual comparison on the default seed (100% baseline · 100% placebo · 54.69% after same-source exclusion).
-3. Click any of the four **guided scenarios** in the hero:
-   - `1. 100% leak (80%)` — switches straight to the Leakage Attribution map (29 dependent, 35 retained).
-   - `2. 3-tile ripple (40%, flip #1)` — shows a single training label flip changing tiles #1, #28 and #58.
-   - `3. Zero-effect unused row` — shows a forecast of zero affected predictions matching recomputation.
-   - `4. Full collapse (Unseen)` — removes shared sources completely; exclusion changes 0 predictions.
-4. Click any test tile to inspect its source-image diagram, live **64-bin colour histogram**, counterfactual alternative neighbour (toggle *Show alternative crop*), and *Forecast → Apply → Undo* flip tool.
-5. Scroll to **Reproduce 100 experiments live in your browser** and run all 38,400 test queries across 3 protocols in a Web Worker, with live chart plotting and CSV export.
-6. Press **Test a tampered copy** to watch the evidence replay catch a single modified audit field (`audit.excludedNeighbours[0]`) and refuse it without touching the running screen.
+2. Take the **quick blind test** right in the hero (*Model A vs Model B*, live-computed for the current seed) — pick which model you would trust before seeing how the splits differ.
+3. Click **Investigate the leak →** to inspect the three-way counterfactual comparison (100% baseline · 100% placebo · 54.69% after same-source exclusion on seed 1), then press **Inspect affected predictions (29)** to step through changed tiles.
+4. Try the four **guided scenarios** in the hero (`100% leak`, `3-tile ripple`, `zero-effect unused row`, `full collapse in Unseen`).
+5. Click any test tile to inspect its source-image diagram, live **64-bin colour histogram**, counterfactual alternative neighbour (*Show alternative crop* with `Δd`), and *Forecast → Apply → Undo* flip tool.
+6. Run **1,000 independent coin-flip label rounds** (~25 ms) to watch the baseline stay pinned at 64/64 while same-source exclusion forms a chance bell curve centered on 32/64.
+7. Scroll to **Reproduce 100 experiments live in your browser** (Web Worker, live Canvas chart, per-seed range table, CSV export), press **Test a tampered copy** to watch replay catch `audit.excludedNeighbours[0]`, or open **Audit your own split (CSV / JSON)** to check custom crop-window splits and export a disjoint source-grouped re-split.
 
 ## Run locally (no install, no dependencies)
 
@@ -33,15 +32,17 @@ Then open <http://localhost:4173/>. Or serve the folder with any static host —
 
 ## What is new here
 
+- **Blind Leakage Challenge.** Anonymous Model A (`80% overlap`) vs Model B (`Unseen`) computed live from the active seed; reveals the evaluation trap after you choose.
 - **Placebo-controlled counterfactual audit.** For every locked test query on the clean baseline, `src/audit.mjs` re-predicts twice: once excluding that query's same-source training row, and once excluding a deterministic different-source placebo row (`64 + ((testIndex + 1) % 64)`). Original training indices and lowest-index tie-breaking are preserved.
-- **Leakage Attribution Map + live 64-bin histogram.** Toggle between *Prediction accuracy* and *Leakage attribution* (4 accessible classes with distinct icons, borders and colours: dependent `Δ`, retained `=`, other-correct `✓`, incorrect `✗`). Inside the inspector, see the exact 64-bin colour histogram the 1-NN model compares, alongside the alternative crop selected after same-source exclusion.
-- **Forecast and recomputation are separate code paths.** Flipping a training label forecasts affected tiles from the pre-flip neighbours only, then recomputes the entire run from scratch and openly compares forecast vs reality.
-- **Live 100-seed Web Worker reproduction.** Recompute all 100 seeds × 6 conditions × 3 protocols directly in the browser without freezing the UI, view the live SVG-free Canvas chart (`Unseen` isolated past a vertical divider), and export the full per-seed CSV.
-- **Recomputing evidence replay (schema v1 & v2).** Exported evidence files are never trusted: `scripts/replay.mjs` and the in-page verifier regenerate sources, splits, distances, predictions, flip forecasts and (in v2) every counterfactual audit field from the seeds.
+- **Leakage Attribution Map + live 64-bin histogram.** Toggle between *Prediction accuracy* and *Leakage attribution* (4 accessible classes with distinct icons, borders and colours: dependent `Δ`, retained `=`, other-correct `✓`, incorrect `✗`). Inside the inspector, see the exact 64-bin colour histogram the 1-NN model compares, plus the alternative crop selected after exclusion.
+- **1,000-round label randomization test.** Because pixel generation and neighbour selection never read labels, `runLabelRandomization` evaluates 1,000 independent coin-flip label draws in tens of milliseconds and plots both accuracy distributions side by side.
+- **Live 100-seed Web Worker reproduction.** Recompute all 100 seeds × 6 conditions × 3 protocols off the main thread, view the live Canvas chart (`Unseen` isolated past a vertical divider) and per-seed ranges, and export the full CSV.
+- **Custom train/test split auditor.** Inside a collapsible panel, paste or upload any CSV/JSON list of crop windows (`sample_id,source_id,split,x,y,width,height`), detect shared sources and exact overlapping pixels, and export a clean source-grouped re-split CSV.
+- **Forecast-then-recompute flips & schema v1/v2 replay.** Flipping a label forecasts affected tiles separately from recomputation. Exported evidence files are never trusted: `scripts/replay.mjs` and the in-page verifier regenerate everything from seeds and catch tampering by exact field and index.
 
 ## Counterfactual audit reference (100 seeds, seeds 1–100)
 
-Reproduce with `node scripts/run-audit100.mjs` (or click *Run 100 experiments* in the browser):
+Reproduce with `node scripts/run-audit100.mjs` (regenerate the SVG above with `node scripts/generate-chart-svg.mjs`):
 
 | Condition | Baseline / 6,400 | Same-source excluded / 6,400 | Placebo / 6,400 | Changed | Drop (pp) |
 |---|---:|---:|---:|---:|---:|
@@ -73,7 +74,7 @@ Seed, label round (1-based), condition, selected tile (1-based), applied flip (1
 
 `?seed=42&condition=overlap40&test=7&view=attribution`
 
-Defaults are omitted so the bare URL stays clean; invalid or unknown parameters are silently ignored.
+Use **Copy shareable link** inside the Evidence panel to copy the exact URL. Defaults are omitted; invalid or unknown parameters are silently ignored.
 
 ## Method (the exact contract the code implements)
 
@@ -81,7 +82,8 @@ Defaults are omitted so the bare URL stays clean; invalid or unknown parameters 
 2. **Fixed split.** Test = left 10×10 crop of sources 1–64 (locked across all conditions). Training = sources 65–128 fixed crops plus either a shifted second crop of each test source (offsets 2, 4, 6, 8, 10 px → 80%–0% overlap) or — for *Unseen regions* — sources 129–192. Training size is always 128, test always 64.
 3. **Prediction.** 64-bin colour histogram per crop (counts sum to 100). Nearest training histogram by squared Euclidean distance; ties resolve to the lowest training index. Neither `predictAll` nor `predictExcluding` accepts test labels.
 4. **Counterfactual leakage audit.** Only runs on clean baselines (`flipTrainIndex === null`); never silently mixed with a label flip. Same-source exclusion drops the training row matching `test.sourceId` (leaving `unseen` unchanged). Placebo exclusion drops `64 + ((testIndex + 1) % 64)`, verified disjoint from `test.sourceId`.
-5. **Three distinct user actions.** *Redraw all labels* changes only answers (neighbours and distances stay fixed). *Flip one training label* modifies one training row on a per-run copy. *Changing overlap / unseen* moves only the second half of training crops. Changing condition, seed or label round clears any active flip and displays a notice.
+5. **Label randomization.** Keeps the pixel-derived neighbour choices fixed and re-scores both baseline and same-source exclusion across 1,000 fresh `generateLabels(seed, round)` streams.
+6. **Three distinct user actions.** *Redraw all labels* changes only answers. *Flip one training label* modifies one training row on a per-run copy. *Changing overlap / unseen* moves only the second half of training crops. Changing condition, seed or label round clears any active flip and displays a notice.
 
 ## Evidence files (schema v1 and v2) and independent replay
 
@@ -93,7 +95,7 @@ node scripts/replay.mjs evidence-example.json evidence-audit-example.json
 
 Strict validation checks exact key sets at every level (unknown fields are rejected by name), `generatorVersion === "1.0.0"`, paired `forecast`/`actualChanged`, `audit.protocolVersion === 1`, `labelSeed` derivation, and full recomputation of every neighbour, distance, prediction, exclusion index, placebo index and attribution class. A passing replay proves internal consistency, not who produced the file.
 
-All dynamic UI output is rendered with `createElement` / `textContent` (zero `innerHTML` usage in `src/app.mjs`), so hostile keys inside malformed evidence files cannot inject markup.
+All dynamic UI output is rendered with `createElement` / `textContent` (zero `innerHTML` usage in `src/app.mjs`), so hostile keys inside malformed evidence or split CSV files cannot inject markup.
 
 ## Tests
 
@@ -101,13 +103,14 @@ All dynamic UI output is rendered with `createElement` / `textContent` (zero `in
 node --test
 ```
 
-**77 tests, zero dependencies.** They cover:
+**87 tests, zero dependencies.** They cover:
 - All 56 original v1 tests (test-answer secrecy, label-independent neighbours, flip forecast vs recomputation, state isolation, crop geometry, tie-breaking, dot-product distance cross-check, seed/row/URL validation, source-diagram non-overlap layout, cleared-flip notices, and schema v1 replay/tamper detection).
-- **10 counterfactual audit tests** (`tests/audit.test.mjs`): seed-1 reference, `unseen` identity, disjoint placebo verification, independent filtered brute-force cross-check, lowest-index tie-breaking after exclusion, test-answer secrecy under exclusion, non-mutation, conservation laws, batch summary + CSV serialization, and full 100-seed reference reproduction.
+- **13 counterfactual audit & randomization tests** (`tests/audit.test.mjs`): seed-1 reference, `unseen` identity, disjoint placebo verification, independent filtered brute-force cross-check, lowest-index tie-breaking after exclusion, test-answer secrecy under exclusion, non-mutation, conservation laws, batch summary + CSV serialization, full 100-seed reference reproduction, 8-round exact equivalence for `runLabelRandomization`, 1,000-round seed-1 check, and parameter validation.
 - **5 schema v2 evidence tests** (`tests/evidence.test.mjs`): clean and `unseen` v2 round-trips, flipped v2 pairing rules, unknown/invalid audit key rejection, field+index tamper detection across audit fields, and replay of both committed example files.
-- **6 v2 UI helper tests** (`tests/ui.test.mjs`): `classifyAttribution` & metadata, `heroCopyForRun`, `histogramChartModel`, `auditChartLayout` bounds & `unseen` divider separation, `nextChangedTestIndex`, and `view=attribution` URL round-trips.
+- **8 v2 UI helper tests** (`tests/ui.test.mjs`): `classifyAttribution` & metadata, `heroCopyForRun`, `histogramChartModel`, `auditChartLayout`, `randomizationChartLayout`, `buildBlindChallengeModel`, `nextChangedTestIndex`, and `view=attribution` URL round-trips.
+- **5 custom split auditor tests** (`tests/split-audit.test.mjs`): leaky & clean CSV examples, JSON/alias column parsing, `suggestGroupSplit` overlap elimination + CSV round-trip, and malformed-input rejection.
 
-Four deliberate faults were injected one at a time into a scratch copy to confirm the tests catch them — see [docs/mutation-checks.md](docs/mutation-checks.md). GitHub Actions runs `node --test` and both example replays on every push and pull request — see [.github/workflows/test.yml](.github/workflows/test.yml).
+Four deliberate core/audit faults were injected one at a time into a scratch copy to confirm the tests catch them — see [docs/mutation-checks.md](docs/mutation-checks.md). GitHub Actions runs `node --test` and both example replays on every push and pull request — see [.github/workflows/test.yml](.github/workflows/test.yml).
 
 ## Project structure
 
@@ -118,23 +121,27 @@ Four deliberate faults were injected one at a time into a scratch copy to confir
 | `src/split.mjs` | Fixed 192-source layout and six conditions |
 | `src/predict.mjs` | 64-bin histograms, squared Euclidean distance, tie rule — no test labels |
 | `src/experiment.mjs` | Scoring, flips on copies, forecast-then-recompute trials |
-| `src/audit.mjs` | Counterfactual same-source & placebo exclusion, attribution, batch summary, CSV |
+| `src/audit.mjs` | Counterfactual same-source & placebo exclusion, 1,000-round randomization, summary, CSV |
 | `src/audit-worker.mjs` | Module Web Worker executing 100-seed counterfactual reproduction |
+| `src/split-audit.mjs` | Custom CSV/JSON train/test split auditor & source-grouped re-split generator |
 | `src/evidence.mjs` | Strict schema v1 & v2 validation, fingerprint, full recomputing replay |
-| `src/ui.mjs` | Pure view models (inspector, hero copy, histogram, chart layout, URL query, presets) |
-| `src/app.mjs` | Safe DOM rendering (`textContent` only), canvases, keyboard nav, worker & tamper demo |
+| `src/ui.mjs` | Pure view models (inspector, hero copy, blind challenge, histogram, chart layouts, URL query) |
+| `src/charts.mjs` | Zero-dependency Canvas 2D renderers (crops, source strips, histogram, audit & randomization charts) |
+| `src/app.mjs` | Safe DOM rendering (`textContent` only), caching, keyboard nav, worker, tamper demo & split auditor UI |
 | `index.html`, `styles.css` | Accessible page skeleton, Open Graph metadata, responsive presentation |
 | `scripts/serve.mjs` | Zero-dependency local static server |
 | `scripts/replay.mjs` | CLI verifier for v1 and v2 evidence files |
 | `scripts/run100.mjs` | Reproduces the 100-seed baseline reference table |
 | `scripts/run-audit100.mjs` | Reproduces the 100-seed counterfactual audit reference table |
+| `scripts/generate-chart-svg.mjs` | Generates `docs/counterfactual-results.svg` from live 100-seed audit |
+| `docs/counterfactual-results.svg` | README vector chart of the 100-seed counterfactual audit |
 | `evidence-example.json` | Committed schema v1 example (seed 1, 40% overlap, train #1 flipped) |
 | `evidence-audit-example.json` | Committed schema v2 example (seed 1, 80% overlap, full counterfactual audit) |
 | `.github/workflows/test.yml` | Runs `node --test` and replays both example files on push/PR |
 
 ## Limitations
 
-All imagery is synthetic and labels are pure noise by construction; this measures source reuse in a controlled setting and makes no claim about real satellite imagery or other classifiers. The deterministic placebo index (`64 + ((testIndex + 1) % 64)`) assumes the fixed 64-test / 128-train layout. Single-seed scores vary widely around the 100-seed averages (e.g. 41–60 of 64 at 40% overlap). The FNV-1a 32-bit fingerprint is an integrity check, not a cryptographic signature.
+All imagery is synthetic and labels are pure noise by construction; this measures source reuse in a controlled setting and makes no claim about real satellite imagery or other classifiers. The deterministic placebo index (`64 + ((testIndex + 1) % 64)`) assumes the fixed 64-test / 128-train layout. In the custom split auditor, shared sources flag leakage *risk*, not proven accuracy inflation. Single-seed scores vary widely around the 100-seed averages (e.g. 41–60 of 64 at 40% overlap). The FNV-1a 32-bit fingerprint is an integrity check, not a cryptographic signature.
 
 ## AI assistance
 
