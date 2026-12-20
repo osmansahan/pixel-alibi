@@ -11,18 +11,33 @@
 // not prove who produced the file.
 
 import { labelSeedFor } from "./generate.mjs";
-import { conditionById, TEST_COUNT, TRAIN_COUNT } from "./split.mjs";
-import { createExperiment } from "./experiment.mjs";
+import { buildSplit, conditionById, TEST_COUNT, TRAIN_COUNT } from "./split.mjs";
+import { histogram, predictAll } from "./predict.mjs";
+import { createExperiment, createExperimentFromPixels } from "./experiment.mjs";
 import { AUDIT_PROTOCOL_VERSION, ATTRIBUTION_CLASSES, runLeakageAudit } from "./audit.mjs";
+import { loadRealSatelliteSources, REAL_SATELLITE_META } from "./real-satellite-data.mjs";
+import { loadRealLandCoverSources } from "./models.mjs";
+import { runSourceBootstrap } from "./stats.mjs";
 
 export const EVIDENCE_SCHEMA_VERSION = 1;
 export const EVIDENCE_V2_SCHEMA_VERSION = 2;
+export const EVIDENCE_V3_SCHEMA_VERSION = 3;
 export const SUPPORTED_SCHEMA_VERSIONS = Object.freeze([
   EVIDENCE_SCHEMA_VERSION,
   EVIDENCE_V2_SCHEMA_VERSION,
+  EVIDENCE_V3_SCHEMA_VERSION,
 ]);
 export const GENERATOR_VERSION = "1.0.0";
 export const DEFAULT_MAX_BYTES = 2000000;
+
+export const V3_DATASET_MODES = Object.freeze(["synthetic", "satellite", "custom"]);
+export const V3_DATASET_IDS = Object.freeze({
+  synthetic: "synthetic-192-v1",
+  satellite: "eurosat-sentinel2-192-v1",
+  custom: "custom-single-image-192-v1",
+});
+export const V3_LABEL_MODES = Object.freeze(["coin-flip", "eurosat-landcover"]);
+export const V3_SYNTHETIC_QUANTIZER = "synthetic-uniform-64";
 
 // Exact key sets accepted by each schema. Anything else is rejected by name.
 const TOP_LEVEL_KEYS_V1 = Object.freeze([
@@ -45,6 +60,22 @@ const TOP_LEVEL_KEYS_V1 = Object.freeze([
   "fingerprint",
 ]);
 const TOP_LEVEL_KEYS_V2 = Object.freeze([...TOP_LEVEL_KEYS_V1, "audit"]);
+const TOP_LEVEL_KEYS_V3 = Object.freeze([
+  ...TOP_LEVEL_KEYS_V2,
+  "datasetMode",
+  "datasetId",
+  "datasetDigest",
+  "quantizer",
+  "labelMode",
+  "modelId",
+  "stats",
+]);
+const V3_STATS_KEYS = Object.freeze([
+  "bootstrapReplicates",
+  "bootstrapSeed",
+  "dropCiLowPP",
+  "dropCiHighPP",
+]);
 const AUDIT_KEYS = Object.freeze([
   "protocolVersion",
   "baselineCorrect",
@@ -78,6 +109,28 @@ export function fnv1aHex(text) {
   for (let i = 0; i < text.length; i++) {
     hash ^= text.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+/**
+ * Deterministic FNV-1a 32-bit digest over quantizer name and all 192 source
+ * pixel arrays (each 200 quantized pixel bytes). Allows custom-image evidence
+ * to verify the user's local image without embedding private image pixels.
+ */
+export function computeSourcesDigest(sourcesPixels, quantizer = "") {
+  let hash = 0x811c9dc5;
+  const header = `${quantizer}|`;
+  for (let i = 0; i < header.length; i++) {
+    hash ^= header.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  for (let s = 0; s < sourcesPixels.length; s++) {
+    const px = sourcesPixels[s].pixels ?? sourcesPixels[s];
+    for (let i = 0; i < px.length; i++) {
+      hash ^= px[i] & 0xff;
+      hash = Math.imul(hash, 0x01000193);
+    }
   }
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
@@ -129,17 +182,27 @@ export function serializeAudit(audit) {
 export function buildEvidence(
   experiment,
   result,
-  { forecast = null, actualChanged = null, audit = null, schemaVersion = null } = {},
+  {
+    forecast = null,
+    actualChanged = null,
+    audit = null,
+    schemaVersion = null,
+    datasetMode = null,
+    labelMode = "coin-flip",
+    modelId = "knn1",
+    stats = null,
+    sourcesPixels = null,
+  } = {},
 ) {
   const version = schemaVersion ?? (audit ? EVIDENCE_V2_SCHEMA_VERSION : EVIDENCE_SCHEMA_VERSION);
   if (!SUPPORTED_SCHEMA_VERSIONS.includes(version)) {
     throw new EvidenceError(
       "schemaVersion",
-      `unsupported schemaVersion: ${JSON.stringify(version)} (expected 1 or 2)`,
+      `unsupported schemaVersion: ${JSON.stringify(version)} (expected 1, 2 or 3)`,
     );
   }
   if (version === EVIDENCE_SCHEMA_VERSION && audit !== null) {
-    throw new EvidenceError("audit", "audit requires schemaVersion 2");
+    throw new EvidenceError("audit", "audit requires schemaVersion 2 or 3");
   }
   if (result.flipTrainIndex !== null && audit !== null) {
     throw new EvidenceError("audit", "audit cannot be attached to a flipped run");
@@ -163,9 +226,46 @@ export function buildEvidence(
     forecast: forecast ? [...forecast] : null,
     actualChanged: actualChanged ? [...actualChanged] : null,
   };
-  if (version === EVIDENCE_V2_SCHEMA_VERSION) {
+  if (version >= EVIDENCE_V2_SCHEMA_VERSION) {
     payload.audit =
       result.flipTrainIndex === null ? serializeAudit(audit ?? runLeakageAudit(result)) : null;
+  }
+  if (version === EVIDENCE_V3_SCHEMA_VERSION) {
+    const mode = datasetMode ?? experiment?.datasetId ?? "synthetic";
+    if (!V3_DATASET_MODES.includes(mode)) {
+      throw new EvidenceError("datasetMode", `unsupported datasetMode: ${JSON.stringify(mode)}`);
+    }
+    if (!V3_LABEL_MODES.includes(labelMode)) {
+      throw new EvidenceError("labelMode", `unsupported labelMode: ${JSON.stringify(labelMode)}`);
+    }
+    if (labelMode === "eurosat-landcover" && mode !== "satellite") {
+      throw new EvidenceError("labelMode", "eurosat-landcover labels apply only to satellite mode");
+    }
+    if (labelMode === "eurosat-landcover" && result.flipTrainIndex !== null) {
+      throw new EvidenceError("flippedTrainIndex", "flipped runs are not supported in eurosat-landcover mode");
+    }
+    if (modelId !== "knn1") {
+      throw new EvidenceError("modelId", `unsupported evidence modelId: ${JSON.stringify(modelId)} (expected "knn1")`);
+    }
+    const srcList = sourcesPixels ?? experiment?.sources;
+    if (!srcList || srcList.length !== 192) {
+      throw new EvidenceError("datasetDigest", "schema v3 requires all 192 source pixel arrays to compute datasetDigest");
+    }
+    const quantizer = mode === "synthetic" ? V3_SYNTHETIC_QUANTIZER : REAL_SATELLITE_META.quantizer;
+    payload.datasetMode = mode;
+    payload.datasetId = V3_DATASET_IDS[mode];
+    payload.datasetDigest = computeSourcesDigest(srcList, quantizer);
+    payload.quantizer = quantizer;
+    payload.labelMode = labelMode;
+    payload.modelId = modelId;
+    payload.stats = stats
+      ? {
+          bootstrapReplicates: stats.bootstrapReplicates,
+          bootstrapSeed: stats.bootstrapSeed,
+          dropCiLowPP: stats.dropCiLowPP,
+          dropCiHighPP: stats.dropCiHighPP,
+        }
+      : null;
   }
   return Object.freeze({ ...payload, fingerprint: fnv1aHex(stableStringify(payload)) });
 }
@@ -189,7 +289,7 @@ function rejectUnknownKeys(obj, allowed, prefix) {
   }
 }
 
-function checkEntryArray(value, field, expectedLength) {
+function checkEntryArray(value, field, expectedLength, maxLabel = 1) {
   if (!Array.isArray(value) || value.length !== expectedLength) {
     fail(field, `${field} must be an array of ${expectedLength} entries`);
   }
@@ -198,7 +298,7 @@ function checkEntryArray(value, field, expectedLength) {
     if (e == null || typeof e !== "object" || Array.isArray(e)) fail(at, `${at} must be an object`);
     checkInt(e.index, `${at}.index`, 0, expectedLength - 1);
     checkInt(e.sourceId, `${at}.sourceId`, 0, 191);
-    checkInt(e.label, `${at}.label`, 0, 1);
+    checkInt(e.label, `${at}.label`, 0, maxLabel);
     if (e.rect == null || typeof e.rect !== "object" || Array.isArray(e.rect)) {
       fail(`${at}.rect`, `${at}.rect must be an object`);
     }
@@ -236,13 +336,13 @@ function checkAttributionArray(value, field, expectedLength) {
   });
 }
 
-function validateAudit(audit, flippedTrainIndex) {
+function validateAudit(audit, flippedTrainIndex, maxLabel = 1) {
   if (flippedTrainIndex !== null) {
     if (audit !== null) fail("audit", "audit must be null when a training label was flipped");
     return;
   }
   if (audit == null || typeof audit !== "object" || Array.isArray(audit)) {
-    fail("audit", "audit must be an object for a clean baseline in schema v2");
+    fail("audit", "audit must be an object for a clean baseline in schema v2/v3");
   }
   rejectUnknownKeys(audit, AUDIT_KEYS, "audit");
   if (audit.protocolVersion !== AUDIT_PROTOCOL_VERSION) {
@@ -259,11 +359,30 @@ function validateAudit(audit, flippedTrainIndex) {
   checkNullableNumberArray(audit.excludedIndices, "audit.excludedIndices", TEST_COUNT, TRAIN_COUNT - 1);
   checkNumberArray(audit.excludedNeighbours, "audit.excludedNeighbours", TEST_COUNT, TRAIN_COUNT - 1);
   checkNumberArray(audit.excludedDistances, "audit.excludedDistances", TEST_COUNT, 1000000);
-  checkNumberArray(audit.excludedPredictions, "audit.excludedPredictions", TEST_COUNT, 1);
+  checkNumberArray(audit.excludedPredictions, "audit.excludedPredictions", TEST_COUNT, maxLabel);
   checkNumberArray(audit.placeboIndices, "audit.placeboIndices", TEST_COUNT, TRAIN_COUNT - 1);
   checkNumberArray(audit.placeboNeighbours, "audit.placeboNeighbours", TEST_COUNT, TRAIN_COUNT - 1);
-  checkNumberArray(audit.placeboPredictions, "audit.placeboPredictions", TEST_COUNT, 1);
+  checkNumberArray(audit.placeboPredictions, "audit.placeboPredictions", TEST_COUNT, maxLabel);
   checkAttributionArray(audit.attributions, "audit.attributions", TEST_COUNT);
+}
+
+function validateV3Stats(stats) {
+  if (stats === null) return;
+  if (typeof stats !== "object" || Array.isArray(stats)) {
+    fail("stats", "stats must be an object or null");
+  }
+  rejectUnknownKeys(stats, V3_STATS_KEYS, "stats");
+  checkInt(stats.bootstrapReplicates, "stats.bootstrapReplicates", 100, 5000);
+  checkInt(stats.bootstrapSeed, "stats.bootstrapSeed", 0, 4294967295);
+  for (const key of ["dropCiLowPP", "dropCiHighPP"]) {
+    const v = stats[key];
+    if (typeof v !== "number" || !Number.isFinite(v) || v < -100 || v > 100) {
+      fail(`stats.${key}`, `stats.${key} must be a finite number in -100..100`);
+    }
+  }
+  if (stats.dropCiLowPP > stats.dropCiHighPP) {
+    fail("stats.dropCiLowPP", "stats.dropCiLowPP must be <= stats.dropCiHighPP");
+  }
 }
 
 /** Structural validation. Throws EvidenceError naming the offending field. */
@@ -274,12 +393,49 @@ export function validateEvidence(ev) {
   if (!SUPPORTED_SCHEMA_VERSIONS.includes(ev.schemaVersion)) {
     fail(
       "schemaVersion",
-      `unsupported schemaVersion: ${JSON.stringify(ev.schemaVersion)} (expected 1 or 2)`,
+      `unsupported schemaVersion: ${JSON.stringify(ev.schemaVersion)} (expected 1, 2 or 3)`,
     );
   }
-  const allowedKeys =
-    ev.schemaVersion === EVIDENCE_V2_SCHEMA_VERSION ? TOP_LEVEL_KEYS_V2 : TOP_LEVEL_KEYS_V1;
+  const isV3 = ev.schemaVersion === EVIDENCE_V3_SCHEMA_VERSION;
+  const allowedKeys = isV3
+    ? TOP_LEVEL_KEYS_V3
+    : ev.schemaVersion === EVIDENCE_V2_SCHEMA_VERSION
+      ? TOP_LEVEL_KEYS_V2
+      : TOP_LEVEL_KEYS_V1;
   rejectUnknownKeys(ev, allowedKeys, "");
+
+  let maxLabel = 1;
+  if (isV3) {
+    if (!V3_DATASET_MODES.includes(ev.datasetMode)) {
+      fail("datasetMode", `unsupported datasetMode: ${JSON.stringify(ev.datasetMode)}`);
+    }
+    if (ev.datasetId !== V3_DATASET_IDS[ev.datasetMode]) {
+      fail(
+        "datasetId",
+        `datasetId ${JSON.stringify(ev.datasetId)} does not match ${JSON.stringify(V3_DATASET_IDS[ev.datasetMode])}`,
+      );
+    }
+    if (typeof ev.datasetDigest !== "string" || !/^[0-9a-f]{8}$/.test(ev.datasetDigest)) {
+      fail("datasetDigest", "datasetDigest must be an 8-character lowercase hex string");
+    }
+    if (typeof ev.quantizer !== "string" || ev.quantizer.length === 0) {
+      fail("quantizer", "quantizer must be a non-empty string");
+    }
+    if (!V3_LABEL_MODES.includes(ev.labelMode)) {
+      fail("labelMode", `unsupported labelMode: ${JSON.stringify(ev.labelMode)}`);
+    }
+    if (ev.labelMode === "eurosat-landcover" && ev.datasetMode !== "satellite") {
+      fail("labelMode", "eurosat-landcover labels apply only to satellite mode");
+    }
+    if (ev.modelId !== "knn1") {
+      fail("modelId", `unsupported modelId: ${JSON.stringify(ev.modelId)} (expected "knn1")`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(ev, "stats")) {
+      fail("stats", "stats must be present in schemaVersion 3 (an object or null)");
+    }
+    validateV3Stats(ev.stats);
+    maxLabel = ev.labelMode === "eurosat-landcover" ? 9 : 1;
+  }
 
   if (ev.generatorVersion !== GENERATOR_VERSION) {
     fail(
@@ -295,12 +451,17 @@ export function validateEvidence(ev) {
   } catch {
     fail("conditionId", `unknown conditionId: ${JSON.stringify(ev.conditionId)}`);
   }
-  if (ev.flippedTrainIndex !== null) checkInt(ev.flippedTrainIndex, "flippedTrainIndex", 0, TRAIN_COUNT - 1);
-  checkEntryArray(ev.train, "train", TRAIN_COUNT);
-  checkEntryArray(ev.test, "test", TEST_COUNT);
+  if (ev.flippedTrainIndex !== null) {
+    if (isV3 && ev.labelMode === "eurosat-landcover") {
+      fail("flippedTrainIndex", "flipped runs are not supported in eurosat-landcover mode");
+    }
+    checkInt(ev.flippedTrainIndex, "flippedTrainIndex", 0, TRAIN_COUNT - 1);
+  }
+  checkEntryArray(ev.train, "train", TRAIN_COUNT, maxLabel);
+  checkEntryArray(ev.test, "test", TEST_COUNT, maxLabel);
   checkNumberArray(ev.neighbours, "neighbours", TEST_COUNT, TRAIN_COUNT - 1);
   checkNumberArray(ev.distances, "distances", TEST_COUNT, 1000000);
-  checkNumberArray(ev.predictions, "predictions", TEST_COUNT, 1);
+  checkNumberArray(ev.predictions, "predictions", TEST_COUNT, maxLabel);
   checkInt(ev.correctCount, "correctCount", 0, TEST_COUNT);
   checkInt(ev.sameSourceCount, "sameSourceCount", 0, TEST_COUNT);
   if (typeof ev.fingerprint !== "string" || ev.fingerprint.length === 0) {
@@ -323,11 +484,11 @@ export function validateEvidence(ev) {
   if ((hasForecast || hasActual) && ev.flippedTrainIndex === null) {
     fail("forecast", "forecast/actualChanged present but no label was flipped");
   }
-  if (ev.schemaVersion === EVIDENCE_V2_SCHEMA_VERSION) {
+  if (ev.schemaVersion >= EVIDENCE_V2_SCHEMA_VERSION) {
     if (!Object.prototype.hasOwnProperty.call(ev, "audit")) {
-      fail("audit", "audit must be present in schemaVersion 2 (an object for clean baselines, or null when flipped)");
+      fail("audit", "audit must be present in schemaVersion 2/3 (an object for clean baselines, or null when flipped)");
     }
-    validateAudit(ev.audit, ev.flippedTrainIndex);
+    validateAudit(ev.audit, ev.flippedTrainIndex, maxLabel);
   }
   return ev;
 }
@@ -374,11 +535,48 @@ function entriesMatch(stored, recomputed, field) {
   return null;
 }
 
+function buildEurosatLandCoverResult(conditionId, pixelSeed, labelRound) {
+  const sources = loadRealLandCoverSources();
+  const split = buildSplit(sources, conditionId);
+  const trainLabels = split.train.map((e) => e.label);
+  const trainHists = split.train.map((e) => histogram(e.pixels));
+  const queryHists = split.test.map((e) => histogram(e.pixels));
+  const predicted = predictAll(trainHists, trainLabels, queryHists);
+  const neighbours = predicted.map((p) => p.trainIndex);
+  const distances = predicted.map((p) => p.distance);
+  const predictions = predicted.map((p) => p.prediction);
+  const correct = predictions.map((p, i) => p === split.test[i].label);
+  const sameSource = neighbours.map(
+    (trainIndex, i) => split.train[trainIndex].sourceId === split.test[i].sourceId,
+  );
+  return {
+    sources,
+    result: Object.freeze({
+      pixelSeed,
+      labelRound,
+      conditionId,
+      condition: split.condition,
+      flipTrainIndex: null,
+      test: split.test,
+      train: split.train,
+      trainLabels: Object.freeze([...trainLabels]),
+      neighbours: Object.freeze(neighbours),
+      distances: Object.freeze(distances),
+      predictions: Object.freeze(predictions),
+      correct: Object.freeze(correct),
+      correctCount: correct.reduce((n, c) => n + (c ? 1 : 0), 0),
+      sameSource: Object.freeze(sameSource),
+      sameSourceCount: sameSource.reduce((n, c) => n + (c ? 1 : 0), 0),
+    }),
+  };
+}
+
 /**
- * Recompute everything from the seeds and compare.
+ * Recompute everything from the seeds (or bundled EuroSAT / supplied local
+ * custom image for schema v3) and compare every field.
  * @returns {ok:true, summary} or {ok:false, field, ...detail} for the first mismatch.
  */
-export function replayEvidence(ev) {
+export function replayEvidence(ev, { customSources = null } = {}) {
   try {
     validateEvidence(ev);
   } catch (err) {
@@ -393,8 +591,76 @@ export function replayEvidence(ev) {
     return { ok: false, field: "labelSeed", stored: ev.labelSeed, recomputed: expectedLabelSeed };
   }
 
-  const experiment = createExperiment({ pixelSeed: ev.pixelSeed, labelRound: ev.labelRound });
-  const result = experiment.run(ev.conditionId, { flipTrainIndex: ev.flippedTrainIndex });
+  const isV3 = ev.schemaVersion === EVIDENCE_V3_SCHEMA_VERSION;
+  let experiment = null;
+  let result = null;
+  if (isV3) {
+    if (ev.datasetMode === "synthetic") {
+      experiment = createExperiment({ pixelSeed: ev.pixelSeed, labelRound: ev.labelRound });
+      const digest = computeSourcesDigest(experiment.sources, ev.quantizer);
+      if (digest !== ev.datasetDigest) {
+        return { ok: false, field: "datasetDigest", stored: ev.datasetDigest, recomputed: digest };
+      }
+      result = experiment.run(ev.conditionId, { flipTrainIndex: ev.flippedTrainIndex });
+    } else if (ev.datasetMode === "satellite") {
+      const satSources = loadRealSatelliteSources();
+      const digest = computeSourcesDigest(satSources, ev.quantizer);
+      if (digest !== ev.datasetDigest) {
+        return { ok: false, field: "datasetDigest", stored: ev.datasetDigest, recomputed: digest };
+      }
+      if (ev.labelMode === "eurosat-landcover") {
+        result = buildEurosatLandCoverResult(ev.conditionId, ev.pixelSeed, ev.labelRound).result;
+      } else {
+        experiment = createExperimentFromPixels({
+          sourcesPixels: satSources,
+          pixelSeed: ev.pixelSeed,
+          labelRound: ev.labelRound,
+          datasetId: "satellite",
+        });
+        result = experiment.run(ev.conditionId, { flipTrainIndex: ev.flippedTrainIndex });
+      }
+    } else if (ev.datasetMode === "custom") {
+      const recomputedFingerprint = fingerprintOf(ev);
+      if (recomputedFingerprint !== ev.fingerprint) {
+        return {
+          ok: false,
+          field: "fingerprint",
+          stored: ev.fingerprint,
+          recomputed: recomputedFingerprint,
+          message: "fingerprint does not match the file contents",
+        };
+      }
+      if (!customSources) {
+        return {
+          ok: false,
+          field: "customSources",
+          needsCustomImage: true,
+          expectedDigest: ev.datasetDigest,
+          message: "Select the original local image to verify digest and replay custom-image evidence.",
+        };
+      }
+      const digest = computeSourcesDigest(customSources, ev.quantizer);
+      if (digest !== ev.datasetDigest) {
+        return {
+          ok: false,
+          field: "datasetDigest",
+          stored: ev.datasetDigest,
+          recomputed: digest,
+          message: "Selected image does not match the digest stored in this evidence file.",
+        };
+      }
+      experiment = createExperimentFromPixels({
+        sourcesPixels: customSources,
+        pixelSeed: ev.pixelSeed,
+        labelRound: ev.labelRound,
+        datasetId: "custom",
+      });
+      result = experiment.run(ev.conditionId, { flipTrainIndex: ev.flippedTrainIndex });
+    }
+  } else {
+    experiment = createExperiment({ pixelSeed: ev.pixelSeed, labelRound: ev.labelRound });
+    result = experiment.run(ev.conditionId, { flipTrainIndex: ev.flippedTrainIndex });
+  }
 
   const checks = [
     entriesMatch(ev.test, result.test, "test"),
@@ -416,7 +682,7 @@ export function replayEvidence(ev) {
 
   // Validation guarantees forecast and actualChanged are both arrays or both null,
   // and that they are present only when a training label was flipped.
-  if (ev.forecast !== null) {
+  if (ev.forecast !== null && experiment !== null) {
     const trial = experiment.flipTrial(ev.conditionId, ev.flippedTrainIndex);
     if (ev.forecast.length !== trial.forecast.length || ev.forecast.some((v, i) => v !== trial.forecast[i])) {
       return { ok: false, field: "forecast", stored: [...ev.forecast], recomputed: [...trial.forecast] };
@@ -430,8 +696,10 @@ export function replayEvidence(ev) {
   }
 
   let auditSummary = null;
-  if (ev.schemaVersion === EVIDENCE_V2_SCHEMA_VERSION && ev.audit !== null) {
-    const recomputedAudit = serializeAudit(runLeakageAudit(result));
+  let recomputedAuditObj = null;
+  if (ev.schemaVersion >= EVIDENCE_V2_SCHEMA_VERSION && ev.audit !== null) {
+    recomputedAuditObj = runLeakageAudit(result);
+    const recomputedAudit = serializeAudit(recomputedAuditObj);
     const scalarFields = [
       "protocolVersion",
       "baselineCorrect",
@@ -472,6 +740,36 @@ export function replayEvidence(ev) {
     };
   }
 
+  let statsSummary = null;
+  if (isV3 && ev.stats !== null) {
+    const bootAudit = recomputedAuditObj ?? runLeakageAudit(result);
+    const boot = runSourceBootstrap(result, bootAudit, {
+      replicates: ev.stats.bootstrapReplicates,
+      seed: ev.stats.bootstrapSeed,
+    });
+    if (ev.stats.dropCiLowPP !== boot.dropPP.ciLow) {
+      return {
+        ok: false,
+        field: "stats.dropCiLowPP",
+        stored: ev.stats.dropCiLowPP,
+        recomputed: boot.dropPP.ciLow,
+      };
+    }
+    if (ev.stats.dropCiHighPP !== boot.dropPP.ciHigh) {
+      return {
+        ok: false,
+        field: "stats.dropCiHighPP",
+        stored: ev.stats.dropCiHighPP,
+        recomputed: boot.dropPP.ciHigh,
+      };
+    }
+    statsSummary = {
+      bootstrapReplicates: ev.stats.bootstrapReplicates,
+      dropCiLowPP: boot.dropPP.ciLow,
+      dropCiHighPP: boot.dropPP.ciHigh,
+    };
+  }
+
   const recomputedFingerprint = fingerprintOf(ev);
   if (recomputedFingerprint !== ev.fingerprint) {
     return {
@@ -494,6 +792,13 @@ export function replayEvidence(ev) {
     total: TEST_COUNT,
   };
   if (auditSummary) summary.auditSummary = auditSummary;
+  if (isV3) {
+    summary.datasetMode = ev.datasetMode;
+    summary.labelMode = ev.labelMode;
+    summary.modelId = ev.modelId;
+    summary.datasetDigest = ev.datasetDigest;
+    if (statsSummary) summary.statsSummary = statsSummary;
+  }
 
   return { ok: true, summary };
 }

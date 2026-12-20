@@ -1,10 +1,16 @@
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createExperiment } from "../src/experiment.mjs";
+import { createExperiment, createExperimentFromPixels } from "../src/experiment.mjs";
+import { createRealSatelliteExperiment } from "../src/real-satellite.mjs";
+import { loadRealLandCoverSources } from "../src/models.mjs";
+import { runSourceBootstrap } from "../src/stats.mjs";
+import { buildSplit } from "../src/split.mjs";
+import { histogram, predictAll } from "../src/predict.mjs";
 import { runLeakageAudit } from "../src/audit.mjs";
 import {
   buildEvidence,
+  EVIDENCE_V3_SCHEMA_VERSION,
   EvidenceError,
   parseEvidenceText,
   replayEvidence,
@@ -328,4 +334,119 @@ test("committed V1 and V2 example evidence files replay cleanly", () => {
   const v2Out = replayEvidence(v2);
   assert.equal(v2Out.ok, true, JSON.stringify(v2Out));
   assert.equal(v2Out.summary.auditSummary.excludedCorrect, 35);
+});
+
+test("schema v3 supports synthetic, satellite coin-flip, satellite 10-class and custom-image digest replay", () => {
+  // 1. V3 synthetic with bootstrap stats
+  const synthExp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const r80 = synthExp.run("overlap80");
+  const a80 = runLeakageAudit(r80);
+  const b80 = runSourceBootstrap(r80, a80, { replicates: 200, seed: 2026 });
+  const v3Synth = buildEvidence(synthExp, r80, {
+    audit: a80,
+    schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
+    datasetMode: "synthetic",
+    stats: {
+      bootstrapReplicates: 200,
+      bootstrapSeed: 2026,
+      dropCiLowPP: b80.dropPP.ciLow,
+      dropCiHighPP: b80.dropPP.ciHigh,
+    },
+  });
+  const synthOut = replayEvidence(v3Synth);
+  assert.equal(synthOut.ok, true, JSON.stringify(synthOut));
+  assert.equal(synthOut.summary.datasetMode, "synthetic");
+
+  // Tamper stats.dropCiLowPP
+  const badStats = clone(v3Synth);
+  badStats.stats.dropCiLowPP = badStats.stats.dropCiLowPP - 1;
+  assert.equal(replayEvidence(badStats).field, "stats.dropCiLowPP");
+
+  // 2. V3 satellite (coin-flip) + committed example file
+  const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: 0 });
+  const rSat0 = satExp.run("overlap0");
+  const aSat0 = runLeakageAudit(rSat0);
+  const v3Sat = buildEvidence(satExp, rSat0, {
+    audit: aSat0,
+    schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
+    datasetMode: "satellite",
+  });
+  assert.equal(replayEvidence(v3Sat).ok, true);
+  const badDigest = clone(v3Sat);
+  badDigest.datasetDigest = badDigest.datasetDigest === "00000000" ? "11111111" : "00000000";
+  assert.equal(replayEvidence(badDigest).field, "datasetDigest");
+
+  // 3. V3 satellite (real EuroSAT 10-class land-cover labels)
+  const lcSources = loadRealLandCoverSources();
+  const lcSplit = buildSplit(lcSources, "overlap0");
+  const lcPred = predictAll(
+    lcSplit.train.map((e) => histogram(e.pixels)),
+    lcSplit.train.map((e) => e.label),
+    lcSplit.test.map((e) => histogram(e.pixels)),
+  );
+  const lcNeighbours = lcPred.map((p) => p.trainIndex);
+  const lcPredictions = lcPred.map((p) => p.prediction);
+  const lcCorrect = lcPredictions.map((p, i) => p === lcSplit.test[i].label);
+  const lcSame = lcNeighbours.map((k, i) => lcSplit.train[k].sourceId === lcSplit.test[i].sourceId);
+  const lcResult = {
+    pixelSeed: 1,
+    labelRound: 0,
+    conditionId: "overlap0",
+    condition: lcSplit.condition,
+    flipTrainIndex: null,
+    test: lcSplit.test,
+    train: lcSplit.train,
+    trainLabels: lcSplit.train.map((e) => e.label),
+    neighbours: lcNeighbours,
+    distances: lcPred.map((p) => p.distance),
+    predictions: lcPredictions,
+    correct: lcCorrect,
+    correctCount: lcCorrect.filter(Boolean).length,
+    sameSource: lcSame,
+    sameSourceCount: lcSame.filter(Boolean).length,
+  };
+  const v3Lc = buildEvidence({ datasetId: "satellite", sources: lcSources }, lcResult, {
+    schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
+    datasetMode: "satellite",
+    labelMode: "eurosat-landcover",
+    sourcesPixels: lcSources,
+  });
+  const lcOut = replayEvidence(parseEvidenceText(JSON.stringify(v3Lc)));
+  assert.equal(lcOut.ok, true, JSON.stringify(lcOut));
+  assert.equal(lcOut.summary.labelMode, "eurosat-landcover");
+
+  // 4. V3 custom single-image digest replay
+  const makeCustom = (offset) =>
+    Array.from({ length: 192 }, (_, s) => ({
+      sourceId: s,
+      pixels: Uint8Array.from({ length: 200 }, (_, p) => (s * 7 + p + offset) % 64),
+    }));
+  const customA = makeCustom(0);
+  const customB = makeCustom(13);
+  const customExp = createExperimentFromPixels({
+    sourcesPixels: customA,
+    pixelSeed: 1,
+    labelRound: 0,
+    datasetId: "custom",
+  });
+  const customRes = customExp.run("overlap40");
+  const v3Custom = buildEvidence(customExp, customRes, {
+    schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
+    datasetMode: "custom",
+  });
+  const missingImg = replayEvidence(v3Custom);
+  assert.equal(missingImg.ok, false);
+  assert.equal(missingImg.needsCustomImage, true);
+  assert.equal(replayEvidence(v3Custom, { customSources: customB }).field, "datasetDigest");
+  assert.equal(replayEvidence(v3Custom, { customSources: customA }).ok, true);
+
+  // 5. Committed V3 satellite example file replays cleanly
+  const v3File = parseEvidenceText(
+    readFileSync(new URL("../evidence-v3-satellite-example.json", import.meta.url), "utf8"),
+  );
+  assert.equal(v3File.schemaVersion, 3);
+  const fileOut = replayEvidence(v3File);
+  assert.equal(fileOut.ok, true, JSON.stringify(fileOut));
+  assert.equal(fileOut.summary.datasetMode, "satellite");
+  assert.ok(fileOut.summary.statsSummary);
 });
