@@ -43,7 +43,7 @@ test("every condition has 64 tests, 128 train rows and identical test images + a
   }
 });
 
-test("unseen regions has an empty train/test source intersection", () => {
+test("unseen source images has an empty train/test source intersection", () => {
   const exp = createExperiment({ pixelSeed: 5, labelRound: 0 });
   const unseen = exp.run("unseen");
   const testIds = new Set(unseen.test.map((e) => e.sourceId));

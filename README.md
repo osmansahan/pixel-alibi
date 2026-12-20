@@ -53,7 +53,7 @@ node scripts/run-real-classification.mjs
 | 40% overlap | 85/192 | 61.98% | 50% | 51.04% | 50% | 9.38% |
 | 20% overlap | 58/192 | 49.48% | 49.48% | 49.48% | 44.27% | 9.38% |
 | Same source, 0% overlap | 46/192 | 46.88% | 50.52% | 46.88% | 47.4% | 9.38% |
-| Unseen regions | 0/192 | 32.81% | 38.54% | 36.98% | 35.94% | 9.38% |
+| Unseen source images | 0/192 | 32.81% | 38.54% | 36.98% | 35.94% | 9.38% |
 
 *Leaderboard reversal:* at 80% overlap, **1-NN** ranks #1 (**86.46%**). On genuinely unseen scenes, **5-NN** ranks #1 (**38.54%**) while **1-NN** falls to last place (**32.81%**) — **+53.65 pp** inflation.
 
@@ -66,7 +66,7 @@ node scripts/run-real-classification.mjs
 | 40% overlap | 27 | 71.02% | 50.05% | 71.02% | 20.97 |
 | 20% overlap | 17 | 63.11% | 49.95% | 63.11% | 13.16 |
 | Same source, 0% overlap | 14 | 60.95% | 50.03% | 60.95% | 10.92 |
-| Unseen regions | 0 | 49.95% | 49.95% | 49.92% | 0.00 |
+| Unseen source images | 0 | 49.95% | 49.95% | 49.92% | 0.00 |
 
 ### Synthetic counterfactual audit (100 seeds, 6,400 predictions per condition)
 
@@ -77,7 +77,7 @@ node scripts/run-real-classification.mjs
 | 40% overlap | 5,176 (80.88%) | 3,160 (49.38%) | 5,181 (80.95%) | 2,016 | 31.50 |
 | 20% overlap | 3,538 (55.28%) | 3,155 (49.3%) | 3,546 (55.41%) | 383 | 5.98 |
 | Same source, 0% overlap | 3,216 (50.25%) | 3,187 (49.8%) | 3,213 (50.2%) | 29 | 0.45 |
-| Unseen regions | 3,158 (49.34%) | 3,158 (49.34%) | 3,155 (49.3%) | 0 | 0.00 |
+| Unseen source images | 3,158 (49.34%) | 3,158 (49.34%) | 3,155 (49.3%) | 0 | 0.00 |
 
 Two findings stand out on real Sentinel-2 data:
 1. At 80% overlap, real imagery scores **88.95%** instead of 100% because smooth real-world land cover makes 14 of 64 tiles find a slightly closer histogram in a different patch than their own shifted crop.

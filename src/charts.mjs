@@ -31,6 +31,59 @@ export const PALETTE = Object.freeze(
   }),
 );
 
+/**
+ * Resize a chart canvas backing buffer to match its container CSS width so
+ * 12px Canvas labels stay readable on narrow mobile screens without shrinking.
+ */
+export function fitChartCanvas(canvas, defaultW = 720, defaultH = 260, { minMobileH = null } = {}) {
+  if (!canvas) return { width: defaultW, height: defaultH, compact: false };
+  if (canvas.dataset && canvas.dataset.fixedSize === "true") {
+    return { width: canvas.width, height: canvas.height, compact: canvas.width < 520 };
+  }
+  const cssW = canvas.parentElement?.clientWidth || canvas.clientWidth || 0;
+  if (cssW > 0) {
+    const targetW = Math.max(340, Math.min(defaultW, Math.round(cssW)));
+    const compact = targetW < 520;
+    const targetH = compact ? (minMobileH ?? Math.round(defaultH * 1.15)) : defaultH;
+    if (canvas.width !== targetW) canvas.width = targetW;
+    if (canvas.height !== targetH) canvas.height = targetH;
+  }
+  return { width: canvas.width, height: canvas.height, compact: canvas.width < 520 };
+}
+
+function drawWrappedLegend(ctx, items, startX, maxRight, startY = 14, rowStep = 18) {
+  ctx.font = "12px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  let x = startX;
+  let y = startY;
+  for (const item of items) {
+    const tw = ctx.measureText(item.text).width;
+    const itemW = 16 + tw + 16;
+    if (x > startX && x + itemW > maxRight) {
+      x = startX;
+      y += rowStep;
+    }
+    ctx.fillStyle = item.color;
+    if (item.dash && item.dash.length) {
+      ctx.save();
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash(item.dash);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + 12, y);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.fillRect(x, y - 5, 10, 10);
+    }
+    ctx.fillStyle = "#18222e";
+    ctx.fillText(item.text, x + 15, y);
+    x += itemW;
+  }
+}
+
 export function drawCrop(canvas, pixels, rgb = null) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
@@ -173,13 +226,14 @@ export function drawHistogram(canvas, model) {
 export function drawAuditChart(canvas, summary) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const layout = auditChartLayout(canvas.width, canvas.height);
+  const { width, height, compact } = fitChartCanvas(canvas, 720, 300, { minMobileH: 320 });
+  const layout = auditChartLayout(width, height);
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, layout.width, layout.height);
 
   // Horizontal grid lines (30%, 40%, 50% chance, 60%, 80%, 100%).
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   ctx.textBaseline = "middle";
   for (const pct of [30, 40, 50, 60, 80, 100]) {
     const y = layout.yForPct(pct);
@@ -211,33 +265,31 @@ export function drawAuditChart(canvas, summary) {
   ctx.fillStyle = "#334155";
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
+  ctx.font = "12px system-ui, sans-serif";
   for (const cid of [...layout.overlapConditionIds, layout.unseenConditionId]) {
     const cond = CONDITIONS.find((c) => c.id === cid);
     const x = layout.xForCondition(cid);
-    ctx.fillText(cond.shortLabel, x, layout.plotBottom + 10);
+    ctx.fillText(compact ? cond.shortLabel.replace("Unseen", "New") : cond.shortLabel, x, layout.plotBottom + 10);
   }
   ctx.fillStyle = "#5d6b78";
-  ctx.font = "10.5px system-ui, sans-serif";
-  ctx.fillText("Same-source overlap", (layout.plotLeft + layout.dividerX) / 2, layout.plotBottom + 30);
-  ctx.fillText("Disjoint", layout.unseenX, layout.plotBottom + 30);
+  ctx.font = "12px system-ui, sans-serif";
+  ctx.fillText(compact ? "Overlap" : "Same-source overlap", (layout.plotLeft + layout.dividerX) / 2, layout.plotBottom + 32);
+  ctx.fillText("Disjoint", layout.unseenX, layout.plotBottom + 32);
 
-  // Legend at top.
+  // Wrapped colour-blind-safe legend at top.
   const series = [
     { key: "baselinePct", label: "Baseline", color: "#1757a8", marker: "circle", width: 3.5, dash: [] },
-    { key: "placeboPct", label: "Placebo excluded", color: "#64748b", marker: "square", width: 2, dash: [6, 4] },
-    { key: "excludedPct", label: "Same-source excluded", color: "#7c3aed", marker: "diamond", width: 2.5, dash: [] },
+    { key: "placeboPct", label: compact ? "Placebo" : "Placebo excluded", color: "#64748b", marker: "square", width: 2.2, dash: [6, 4] },
+    { key: "excludedPct", label: compact ? "Excluded" : "Same-source excluded", color: "#7c3aed", marker: "diamond", width: 2.6, dash: [3, 3] },
   ];
-  let lx = layout.plotLeft;
-  ctx.font = "11px system-ui, sans-serif";
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
-  for (const s of series) {
-    ctx.fillStyle = s.color;
-    ctx.fillRect(lx, 10, 10, 10);
-    ctx.fillStyle = "#18222e";
-    ctx.fillText(s.label, lx + 15, 15);
-    lx += ctx.measureText(s.label).width + 34;
-  }
+  drawWrappedLegend(
+    ctx,
+    series.map((s) => ({ color: s.color, text: s.label, dash: s.dash })),
+    layout.plotLeft,
+    layout.width - 10,
+    14,
+    19,
+  );
 
   if (!summary || summary.length === 0) {
     ctx.fillStyle = "#5d6b78";
@@ -296,7 +348,8 @@ export function drawAuditChart(canvas, summary) {
 export function drawRandomizationChart(canvas, randResult) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const layout = randomizationChartLayout(canvas.width, canvas.height, randResult?.total ?? 64);
+  const { width, height, compact } = fitChartCanvas(canvas, 720, 220, { minMobileH: 255 });
+  const layout = randomizationChartLayout(width, height, randResult?.total ?? 64);
 
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, layout.width, layout.height);
@@ -321,37 +374,32 @@ export function drawRandomizationChart(canvas, randResult) {
   ctx.stroke();
   ctx.restore();
 
-  // X ticks.
+  // X ticks (>= 12px, concise on narrow screens).
   ctx.fillStyle = "#334155";
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  for (const [count, label] of [
-    [0, "0 (0%)"],
-    [16, "16 (25%)"],
-    [32, "32 (50%)"],
-    [48, "48 (75%)"],
-    [64, "64 (100%)"],
-  ]) {
+  const ticks = compact
+    ? [[0, "0%"], [32, "50%"], [64, "100%"]]
+    : [[0, "0 (0%)"], [16, "16 (25%)"], [32, "32 (50%)"], [48, "48 (75%)"], [64, "64 (100%)"]];
+  for (const [count, label] of ticks) {
     ctx.fillText(label, layout.xForCount(count), layout.plotBottom + 8);
   }
   ctx.fillStyle = "#5d6b78";
-  ctx.font = "10.5px system-ui, sans-serif";
-  ctx.fillText("Correct predictions out of 64", layout.plotLeft + layout.plotWidth / 2, layout.plotBottom + 26);
+  ctx.font = "12px system-ui, sans-serif";
+  ctx.fillText("Correct predictions / 64", layout.plotLeft + layout.plotWidth / 2, layout.plotBottom + 28);
 
-  // Legend bar.
-  ctx.font = "11px system-ui, sans-serif";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  ctx.fillStyle = "#1757a8";
-  ctx.fillRect(layout.plotLeft, 10, 10, 10);
-  ctx.fillStyle = "#18222e";
-  ctx.fillText("Current condition (baseline)", layout.plotLeft + 15, 15);
-  const lx2 = layout.plotLeft + 185;
-  ctx.fillStyle = "#7c3aed";
-  ctx.fillRect(lx2, 10, 10, 10);
-  ctx.fillStyle = "#18222e";
-  ctx.fillText("After same-source exclusion", lx2 + 15, 15);
+  drawWrappedLegend(
+    ctx,
+    [
+      { color: "#1757a8", text: compact ? "Baseline" : "Current condition (baseline)" },
+      { color: "#7c3aed", text: compact ? "Excluded" : "After same-source exclusion" },
+    ],
+    layout.plotLeft,
+    layout.width - 10,
+    14,
+    18,
+  );
 
   if (!randResult) {
     ctx.fillStyle = "#5d6b78";
@@ -404,9 +452,8 @@ export function drawRandomizationChart(canvas, randResult) {
 export function drawConvergenceChart(canvas, conv) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  const pad = { left: 52, right: 24, top: 30, bottom: 40 };
+  const { width: w, height: h, compact } = fitChartCanvas(canvas, 720, 220, { minMobileH: 265 });
+  const pad = { left: 50, right: 18, top: compact ? 54 : 34, bottom: 46 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
   const plotB = h - pad.bottom;
@@ -428,14 +475,15 @@ export function drawConvergenceChart(canvas, conv) {
   const maxY = 102;
   const yForPct = (pct) => plotB - ((Math.max(minY, Math.min(maxY, pct)) - minY) / (maxY - minY)) * plotH;
 
-  // Horizontal grid lines.
+  // Horizontal grid lines (>= 12px).
   ctx.strokeStyle = "#ece5d6";
   ctx.lineWidth = 1;
   ctx.fillStyle = "#5d6b78";
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  for (const pct of [40, 50, 60, 70, 80, 90, 100]) {
+  const yTicks = compact ? [40, 60, 80, 100] : [40, 50, 60, 70, 80, 90, 100];
+  for (const pct of yTicks) {
     const y = yForPct(pct);
     ctx.beginPath();
     ctx.moveTo(pad.left, y);
@@ -447,23 +495,25 @@ export function drawConvergenceChart(canvas, conv) {
   // X ticks (log scale rounds).
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  for (const r of [1, 5, 10, 50, 100, 500, 1000]) {
+  const xTicks = compact ? [1, 10, 100, 1000] : [1, 5, 10, 50, 100, 500, 1000];
+  for (const r of xTicks) {
     if (r > conv.maxRounds) continue;
     const x = xForRound(r);
     ctx.fillText(String(r), x, plotB + 8);
   }
-  ctx.fillText("Independent coin-flip label rounds (log scale)", pad.left + plotW / 2, plotB + 23);
+  ctx.fillText(compact ? "Label rounds (log)" : "Independent coin-flip label rounds (log scale)", pad.left + plotW / 2, plotB + 26);
 
   // Dashed theoretical baseline and 50% excluded lines.
   ctx.save();
   ctx.setLineDash([6, 4]);
-  ctx.lineWidth = 1.6;
+  ctx.lineWidth = 1.8;
   ctx.strokeStyle = "#d95f06";
   ctx.beginPath();
   ctx.moveTo(pad.left, yForPct(conv.theoreticalBaselinePct));
   ctx.lineTo(w - pad.right, yForPct(conv.theoreticalBaselinePct));
   ctx.stroke();
 
+  ctx.setLineDash([3, 3]);
   ctx.strokeStyle = "#7c3aed";
   ctx.beginPath();
   ctx.moveTo(pad.left, yForPct(conv.theoreticalExcludedPct));
@@ -471,10 +521,12 @@ export function drawConvergenceChart(canvas, conv) {
   ctx.stroke();
   ctx.restore();
 
-  // Measured cumulative curves.
-  const drawCurve = (key, color) => {
+  // Measured cumulative curves with redundant marker shapes.
+  const drawCurve = (key, color, dash = []) => {
+    ctx.save();
     ctx.strokeStyle = color;
     ctx.lineWidth = 2.4;
+    ctx.setLineDash(dash);
     ctx.beginPath();
     conv.points.forEach((pt, idx) => {
       const x = xForRound(pt.round);
@@ -483,40 +535,32 @@ export function drawConvergenceChart(canvas, conv) {
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
+    ctx.restore();
   };
   drawCurve("baselinePct", "#1757a8");
-  drawCurve("excludedPct", "#6d28d9");
+  drawCurve("excludedPct", "#6d28d9", [8, 3]);
 
-  // Final dots.
   const last = conv.points[conv.points.length - 1];
-  for (const [val, color] of [
-    [last.baselinePct, "#1757a8"],
-    [last.excludedPct, "#6d28d9"],
-  ]) {
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.arc(xForRound(last.round), yForPct(val), 4.2, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  ctx.fillStyle = "#1757a8";
+  ctx.beginPath();
+  ctx.arc(xForRound(last.round), yForPct(last.baselinePct), 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#6d28d9";
+  ctx.fillRect(xForRound(last.round) - 4, yForPct(last.excludedPct) - 4, 8, 8);
 
-  // Top legend (compact so all 4 labels fit comfortably inside 720 px).
-  ctx.font = "10.5px system-ui, sans-serif";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  const items = [
-    ["#1757a8", `Baseline (${conv.measuredBaselinePct}%)`],
-    ["#d95f06", `Theory 0.5+0.5q (${conv.theoreticalBaselinePct.toFixed(2)}%)`],
-    ["#6d28d9", `Excluded (${conv.measuredExcludedPct}%)`],
-    ["#7c3aed", "Theory 50%"],
-  ];
-  let lx = pad.left;
-  for (const [color, text] of items) {
-    ctx.fillStyle = color;
-    ctx.fillRect(lx, 10, 9, 9);
-    ctx.fillStyle = "#18222e";
-    ctx.fillText(text, lx + 13, 15);
-    lx += ctx.measureText(text).width + 29;
-  }
+  drawWrappedLegend(
+    ctx,
+    [
+      { color: "#1757a8", text: `Base ${conv.measuredBaselinePct}%` },
+      { color: "#d95f06", text: `Theory ${conv.theoreticalBaselinePct.toFixed(1)}%`, dash: [6, 4] },
+      { color: "#6d28d9", text: `Excl ${conv.measuredExcludedPct}%`, dash: [8, 3] },
+      { color: "#7c3aed", text: "Theory 50%", dash: [3, 3] },
+    ],
+    pad.left,
+    w - 10,
+    14,
+    18,
+  );
 }
 
 /**
@@ -527,7 +571,8 @@ export function drawConvergenceChart(canvas, conv) {
 export function drawLeakageFlow(canvas, result, audit, { progress = 0, selectedTest = 0 } = {}) {
   const ctx = canvas.getContext("2d");
   if (!ctx || !result || !audit) return;
-  const layout = flowNodeLayout(canvas.width, canvas.height);
+  const { width, height, compact } = fitChartCanvas(canvas, 720, 360, { minMobileH: 380 });
+  const layout = flowNodeLayout(width, height);
   const t = Math.max(0, Math.min(1, progress));
 
   ctx.fillStyle = "#ffffff";
@@ -535,30 +580,30 @@ export function drawLeakageFlow(canvas, result, audit, { progress = 0, selectedT
 
   // Subtle background bands strictly left of the training nodes.
   ctx.fillStyle = "#f4f7fb";
-  ctx.fillRect(8, layout.topY - 8, layout.trainX - 16, layout.splitY - layout.topY + 4);
+  ctx.fillRect(6, layout.topY - 8, layout.trainX - 12, layout.splitY - layout.topY + 4);
   ctx.fillStyle = "#fff5e8";
-  ctx.fillRect(8, layout.splitY + 4, layout.trainX - 16, layout.bottomY - layout.splitY + 6);
+  ctx.fillRect(6, layout.splitY + 4, layout.trainX - 12, layout.bottomY - layout.splitY + 6);
 
-  // Column headers & labels (sized to clear trainX cleanly).
-  ctx.font = "bold 10.5px system-ui, sans-serif";
+  // Column headers & labels (>= 12px, sized cleanly inside bands).
+  ctx.font = "bold 12px system-ui, sans-serif";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#334155";
   ctx.textAlign = "left";
-  ctx.fillText("TRAINING SET (128)", 12, 16);
-  ctx.fillText("Fixed (#1–64)", 14, layout.topY + 12);
+  ctx.fillText(compact ? "TRAIN" : "TRAINING SET (128)", 10, 18);
+  ctx.fillText(compact ? "#1–64" : "Fixed (#1–64)", 10, layout.topY + 12);
   ctx.fillStyle = "#9a4200";
   ctx.fillText(
-    result.conditionId === "unseen" ? "Unseen (#65–128)" : "Paired (#65–128)",
-    14,
+    compact ? "#65–128" : result.conditionId === "unseen" ? "Unseen (#65–128)" : "Paired (#65–128)",
+    10,
     layout.splitY + 18,
   );
   ctx.textAlign = "right";
   ctx.fillStyle = "#334155";
-  ctx.fillText("TEST SET (64 LOCKED)", layout.width - 12, 16);
+  ctx.fillText(compact ? "TEST" : "TEST SET (64 LOCKED)", layout.width - 10, 18);
 
   const midX = (layout.trainX + layout.testX) / 2;
 
-  // Draw all 64 edges (selected edge last so it pops on top).
+  // Draw all 64 edges with colour-blind-safe solid vs dashed stroke encoding.
   const drawEdge = (i, isSelected) => {
     const row = audit.rows[i];
     const te = layout.testNodes[i];
@@ -569,24 +614,27 @@ export function drawLeakageFlow(canvas, result, audit, { progress = 0, selectedT
 
     let color;
     let alpha;
+    let dash = [];
     if (isSameOrig && row.changed) {
       color = t > 0.5 ? "#7c3aed" : "#d95f06";
-      alpha = isSelected ? 1 : 0.72;
+      alpha = isSelected ? 1 : 0.74;
     } else if (isSameOrig) {
       color = t > 0.5 ? "#1d4ed8" : "#ea580c";
-      alpha = isSelected ? 1 : 0.52;
+      alpha = isSelected ? 1 : 0.55;
     } else {
       color = "#1757a8";
-      alpha = isSelected ? 0.95 : 0.24;
+      alpha = isSelected ? 0.95 : 0.25;
+      dash = [4, 3];
     }
 
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
-    ctx.lineWidth = isSelected ? 3.2 : isSameOrig ? 1.7 : 1.0;
+    ctx.lineWidth = isSelected ? 3.2 : isSameOrig ? 1.8 : 1.1;
+    ctx.setLineDash(dash);
     ctx.beginPath();
     ctx.moveTo(layout.trainX, startY);
-    ctx.bezierCurveTo(midX - 30, startY, midX + 30, te.y, layout.testX, te.y);
+    ctx.bezierCurveTo(midX - 24, startY, midX + 24, te.y, layout.testX, te.y);
     ctx.stroke();
     ctx.restore();
   };
@@ -605,7 +653,7 @@ export function drawLeakageFlow(canvas, result, audit, { progress = 0, selectedT
     ctx.fillRect(node.x - 4, node.y - 1.5, 4, 3);
   }
 
-  // Test nodes coloured by active correctness/change status.
+  // Test nodes with redundant shapes (diamond = flipped after exclusion).
   for (let i = 0; i < layout.testNodes.length; i++) {
     const node = layout.testNodes[i];
     const row = audit.rows[i];
@@ -618,55 +666,71 @@ export function drawLeakageFlow(canvas, result, audit, { progress = 0, selectedT
           : correctNow
             ? "#14713c"
             : "#b3261e";
-    ctx.beginPath();
-    ctx.arc(node.x + 2, node.y, i === selectedTest ? 4.2 : 2.3, 0, Math.PI * 2);
-    ctx.fill();
+    if (row.changed && t > 0.5 && i !== selectedTest) {
+      ctx.beginPath();
+      ctx.moveTo(node.x + 2, node.y - 3.6);
+      ctx.lineTo(node.x + 5.6, node.y);
+      ctx.lineTo(node.x + 2, node.y + 3.6);
+      ctx.lineTo(node.x - 1.6, node.y);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      ctx.beginPath();
+      ctx.arc(node.x + 2, node.y, i === selectedTest ? 4.4 : 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
-  // Selected tile callout on right margin.
+  // Selected tile callout on right margin (>= 12px).
   if (selectedTest >= 0 && selectedTest < layout.testNodes.length) {
     const node = layout.testNodes[selectedTest];
     const row = audit.rows[selectedTest];
     ctx.fillStyle = "#18222e";
     ctx.textAlign = "left";
-    ctx.font = "bold 11px system-ui, sans-serif";
+    ctx.font = "bold 12px system-ui, sans-serif";
     const activeNbr = t > 0.5 ? row.excludedNeighbour : row.originalNeighbour;
-    ctx.fillText(`Tile #${selectedTest + 1} ← #${activeNbr + 1}`, node.x + 10, node.y);
+    ctx.fillText(compact ? `#${selectedTest + 1}←#${activeNbr + 1}` : `Tile #${selectedTest + 1} ← #${activeNbr + 1}`, node.x + 9, node.y);
   }
 
-  // Bottom legend.
-  ctx.font = "11px system-ui, sans-serif";
-  ctx.textAlign = "left";
-  ctx.fillStyle = "#5d6b78";
-  const legendItems = [
-    ["#d95f06", "Same-source leak"],
-    ["#1757a8", "Different source"],
-    ["#7c3aed", "Flipped after exclusion"],
-  ];
-  let lx = 12;
-  for (const [color, text] of legendItems) {
-    ctx.fillStyle = color;
-    ctx.fillRect(lx, layout.height - 15, 10, 10);
-    ctx.fillStyle = "#18222e";
-    ctx.fillText(text, lx + 14, layout.height - 10);
-    lx += ctx.measureText(text).width + 28;
-  }
+  // Bottom legend (>= 12px).
+  drawWrappedLegend(
+    ctx,
+    compact
+      ? [
+          { color: "#d95f06", text: "Leak" },
+          { color: "#1757a8", text: "Other", dash: [4, 3] },
+          { color: "#7c3aed", text: "Flipped" },
+        ]
+      : [
+          { color: "#d95f06", text: "Same-source leak (solid)" },
+          { color: "#1757a8", text: "Different source (dashed)", dash: [4, 3] },
+          { color: "#7c3aed", text: "Flipped after exclusion (diamond)" },
+        ],
+    10,
+    layout.width - 8,
+    layout.height - 13,
+    16,
+  );
 
   // Live state pill centered at top.
   const activeCorrect = t > 0.5 ? audit.excludedCorrect : audit.baselineCorrect;
   const pct = Math.round((activeCorrect / audit.total) * 10000) / 100;
   const badgeText =
     t > 0.5
-      ? `EXCLUDED: ${pct}% (${activeCorrect}/${audit.total})`
-      : `BASELINE: ${pct}% (${activeCorrect}/${audit.total})`;
-  ctx.font = "bold 11.5px system-ui, sans-serif";
+      ? compact
+        ? `EXCL ${pct}%`
+        : `EXCLUDED: ${pct}% (${activeCorrect}/${audit.total})`
+      : compact
+        ? `BASE ${pct}%`
+        : `BASELINE: ${pct}% (${activeCorrect}/${audit.total})`;
+  ctx.font = "bold 12px system-ui, sans-serif";
   const bw = ctx.measureText(badgeText).width + 18;
   const bx = (layout.width - bw) / 2;
   ctx.fillStyle = t > 0.5 ? "#7c3aed" : "#18222e";
-  ctx.fillRect(bx, 6, bw, 20);
+  ctx.fillRect(bx, 6, bw, 22);
   ctx.fillStyle = "#ffffff";
   ctx.textAlign = "center";
-  ctx.fillText(badgeText, layout.width / 2, 16);
+  ctx.fillText(badgeText, layout.width / 2, 17);
 }
 
 /**
@@ -676,9 +740,8 @@ export function drawLeakageFlow(canvas, result, audit, { progress = 0, selectedT
 export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, activeOverlap = 80 } = {}) {
   const ctx = canvas.getContext("2d");
   if (!ctx || !sweep) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  const pad = { left: 52, right: 24, top: 32, bottom: 44 };
+  const { width: w, height: h, compact } = fitChartCanvas(canvas, 720, 280, { minMobileH: 300 });
+  const pad = { left: 50, right: 18, top: compact ? 56 : 36, bottom: 50 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
   const plotB = h - pad.bottom;
@@ -694,7 +757,7 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
   ctx.strokeStyle = "#ece5d6";
   ctx.lineWidth = 1;
   ctx.fillStyle = "#5d6b78";
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   const yTicks = sweep.numClasses > 2 ? [0, 20, 40, 60, 80, 100] : [30, 50, 70, 90, 100];
@@ -709,16 +772,17 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
 
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  for (const pct of [0, 20, 40, 60, 80, 100]) {
+  const xTicks = compact ? [0, 25, 50, 75, 100] : [0, 20, 40, 60, 80, 100];
+  for (const pct of xTicks) {
     ctx.fillText(`${pct}%`, xForPct(pct), plotB + 8);
   }
-  ctx.fillText("Test sources leaked into training (%)", pad.left + plotW / 2, plotB + 25);
+  ctx.fillText(compact ? "Leaked sources (%)" : "Test sources leaked into training (%)", pad.left + plotW / 2, plotB + 28);
 
   // Dashed Unseen control baseline.
   ctx.save();
   ctx.strokeStyle = "#64748b";
   ctx.setLineDash([5, 4]);
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
   ctx.moveTo(pad.left, yForPct(sweep.unseenAccuracyPct));
   ctx.lineTo(w - pad.right, yForPct(sweep.unseenAccuracyPct));
@@ -737,11 +801,17 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
   ctx.restore();
 
   const colorMap = { 80: "#d95f06", 60: "#c2410c", 40: "#1757a8", 20: "#0f7a6d", 0: "#7c3aed" };
+  const dashMap = { 80: [], 60: [9, 3], 40: [6, 3], 20: [4, 2], 0: [2, 3] };
+  const markerMap = { 80: "circle", 60: "square", 40: "square", 20: "diamond", 0: "diamond" };
   for (const s of sweep.series) {
     const color = colorMap[s.overlapPercent] || "#1757a8";
+    const dash = dashMap[s.overlapPercent] || [];
+    const marker = markerMap[s.overlapPercent] || "circle";
     const isActive = s.overlapPercent === activeOverlap;
+    ctx.save();
     ctx.strokeStyle = color;
-    ctx.lineWidth = isActive ? 3.0 : 1.8;
+    ctx.lineWidth = isActive ? 3.2 : 2.0;
+    ctx.setLineDash(dash);
     ctx.beginPath();
     s.points.forEach((pt, idx) => {
       const x = xForPct(pt.leakFractionPct);
@@ -750,32 +820,36 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
       else ctx.lineTo(x, y);
     });
     ctx.stroke();
+    ctx.restore();
     for (const pt of s.points) {
+      const px = xForPct(pt.leakFractionPct);
+      const py = yForPct(pt.accuracyPct);
       ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.arc(xForPct(pt.leakFractionPct), yForPct(pt.accuracyPct), isActive ? 3.6 : 2.6, 0, Math.PI * 2);
-      ctx.fill();
+      if (marker === "square") {
+        ctx.fillRect(px - 3.5, py - 3.5, 7, 7);
+      } else if (marker === "diamond") {
+        ctx.beginPath();
+        ctx.moveTo(px, py - 4.4);
+        ctx.lineTo(px + 4.4, py);
+        ctx.lineTo(px, py + 4.4);
+        ctx.lineTo(px - 4.4, py);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        ctx.beginPath();
+        ctx.arc(px, py, isActive ? 3.8 : 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
   }
 
-  // Legend.
-  ctx.font = "11px system-ui, sans-serif";
-  ctx.textAlign = "left";
-  ctx.textBaseline = "middle";
-  let lx = pad.left;
-  for (const s of sweep.series) {
-    const color = colorMap[s.overlapPercent] || "#1757a8";
-    const label = `${s.overlapPercent}% overlap`;
-    ctx.fillStyle = color;
-    ctx.fillRect(lx, 11, 10, 10);
-    ctx.fillStyle = "#18222e";
-    ctx.fillText(label, lx + 14, 16);
-    lx += ctx.measureText(label).width + 26;
-  }
-  ctx.fillStyle = "#64748b";
-  ctx.fillRect(lx, 14, 12, 3);
-  ctx.fillStyle = "#18222e";
-  ctx.fillText(`Unseen (${sweep.unseenAccuracyPct}%)`, lx + 16, 16);
+  const legendItems = sweep.series.map((s) => ({
+    color: colorMap[s.overlapPercent] || "#1757a8",
+    dash: dashMap[s.overlapPercent] || [],
+    text: compact ? `${s.overlapPercent}%` : `${s.overlapPercent}% overlap`,
+  }));
+  legendItems.push({ color: "#64748b", dash: [5, 4], text: `Unseen ${sweep.unseenAccuracyPct}%` });
+  drawWrappedLegend(ctx, legendItems, pad.left, w - 10, 14, 18);
 }
 
 /**
@@ -784,9 +858,8 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
 export function drawBootstrapChart(canvas, boot) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  const pad = { left: 48, right: 24, top: 28, bottom: 42 };
+  const { width: w, height: h, compact } = fitChartCanvas(canvas, 720, 220, { minMobileH: 255 });
+  const pad = { left: 46, right: 20, top: compact ? 42 : 30, bottom: 48 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
   const plotB = h - pad.bottom;
@@ -843,7 +916,7 @@ export function drawBootstrapChart(canvas, boot) {
   ctx.lineTo(xFor(boot.dropPP.mean), plotB);
   ctx.stroke();
 
-  // Axis & labels.
+  // Axis & deduplicated >= 12px labels with generous spacing.
   ctx.strokeStyle = "#d7ccb5";
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -852,26 +925,36 @@ export function drawBootstrapChart(canvas, boot) {
   ctx.stroke();
 
   ctx.fillStyle = "#334155";
-  ctx.font = "11px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  // Deduplicate and space X ticks so 0.0 pp / mean / bounds never overlap.
   const placedXs = [];
+  const minGap = compact ? 56 : 52;
   for (const v of [0, boot.dropPP.mean, lo, hi]) {
     const x = xFor(v);
-    if (placedXs.some((px) => Math.abs(px - x) < 48)) continue;
+    if (placedXs.some((px) => Math.abs(px - x) < minGap)) continue;
     placedXs.push(x);
-    ctx.fillText(`${v.toFixed(1)} pp`, x, plotB + 7);
+    ctx.fillText(`${v.toFixed(1)} pp`, Math.max(pad.left + 8, Math.min(w - pad.right - 16, x)), plotB + 8);
   }
   ctx.fillStyle = "#5d6b78";
-  ctx.fillText("Bootstrap accuracy drop after same-source exclusion (percentage points)", pad.left + plotW / 2, plotB + 24);
+  ctx.fillText(
+    compact ? "Accuracy drop (pp)" : "Bootstrap accuracy drop after same-source exclusion (pp)",
+    pad.left + plotW / 2,
+    plotB + 28,
+  );
 
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#18222e";
-  ctx.fillText(
-    `Mean: ${boot.dropPP.mean.toFixed(2)} pp   ·   95% CI: [${boot.dropPP.ciLow.toFixed(2)}, ${boot.dropPP.ciHigh.toFixed(2)}] pp`,
-    pad.left,
-    14,
-  );
+  ctx.font = "bold 12px system-ui, sans-serif";
+  if (compact) {
+    ctx.fillText(`Mean: ${boot.dropPP.mean.toFixed(2)} pp`, pad.left, 13);
+    ctx.fillText(`95% CI: [${boot.dropPP.ciLow.toFixed(1)}, ${boot.dropPP.ciHigh.toFixed(1)}] pp`, pad.left, 29);
+  } else {
+    ctx.fillText(
+      `Mean: ${boot.dropPP.mean.toFixed(2)} pp   ·   95% CI: [${boot.dropPP.ciLow.toFixed(2)}, ${boot.dropPP.ciHigh.toFixed(2)}] pp`,
+      pad.left,
+      15,
+    );
+  }
 }

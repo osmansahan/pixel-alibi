@@ -355,4 +355,15 @@ test("v4 workspace stages, guided tour, 3-model detective challenge and flow lay
   const t10 = layout.testNodes[10];
   assert.equal(flowHitTestTestTile(t10.x, t10.y, 720, 360), 10);
   assert.equal(flowHitTestTestTile(20, t10.y, 720, 360), -1);
+
+  // Compact mobile layouts reserve room for wrapped legends and stay inside bounds.
+  const mobileFlow = flowNodeLayout(360, 380);
+  assert.ok(mobileFlow.trainX >= 80 && mobileFlow.testX <= 290);
+  assert.equal(flowHitTestTestTile(mobileFlow.testNodes[5].x, mobileFlow.testNodes[5].y, 360, 380), 5);
+  const mobileAudit = auditChartLayout(360, 320);
+  assert.ok(mobileAudit.plotTop >= 48);
+  assert.ok(mobileAudit.xForCondition("unseen") <= mobileAudit.plotRight);
+  const mobileRand = randomizationChartLayout(360, 255, 64);
+  assert.ok(mobileRand.plotTop >= 48);
+  assert.ok(mobileRand.xForCount(64) <= mobileRand.plotRight);
 });

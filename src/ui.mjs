@@ -463,7 +463,8 @@ export function histogramChartModel(testPixels, trainPixels) {
  * `unseen` to the right of a vertical divider line.
  */
 export function auditChartLayout(width = 720, height = 300) {
-  const pad = Object.freeze({ left: 54, right: 24, top: 28, bottom: 52 });
+  const compact = width < 520;
+  const pad = Object.freeze({ left: 50, right: 20, top: compact ? 52 : 32, bottom: 56 });
   const plotLeft = pad.left;
   const plotRight = width - pad.right;
   const plotTop = pad.top;
@@ -522,7 +523,8 @@ export function auditChartLayout(width = 720, height = 300) {
  * Maps discrete correct counts 0..total across the horizontal axis.
  */
 export function randomizationChartLayout(width = 720, height = 220, total = 64) {
-  const pad = Object.freeze({ left: 48, right: 24, top: 30, bottom: 42 });
+  const compact = width < 520;
+  const pad = Object.freeze({ left: 48, right: 20, top: compact ? 52 : 32, bottom: 48 });
   const plotLeft = pad.left;
   const plotRight = width - pad.right;
   const plotTop = pad.top;
@@ -699,9 +701,10 @@ export function buildDetectiveChallengeModel({
  * bottom half: paired/unseen sources #65..128), right side = 64 test tiles.
  */
 export function flowNodeLayout(width = 720, height = 360) {
-  const trainX = 146;
-  const testX = width - 118;
-  const topY = 38;
+  const compact = width < 520;
+  const trainX = compact ? 92 : 146;
+  const testX = compact ? width - 78 : width - 118;
+  const topY = compact ? 44 : 38;
   const bottomY = height - 30;
   const gap = 16;
   const span = bottomY - topY - gap;

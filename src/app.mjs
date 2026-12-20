@@ -72,6 +72,13 @@ const els = {
   heroQuestion: $("heroQuestion"),
   investigateBtn: $("investigateBtn"),
   realZeroOverlapBtn: $("realZeroOverlapBtn"),
+  findingRandomBtn: $("findingRandomBtn"),
+  findingZeroBtn: $("findingZeroBtn"),
+  findingReversalBtn: $("findingReversalBtn"),
+  chartLightbox: $("chartLightbox"),
+  lightboxTitle: $("lightboxTitle"),
+  lightboxCloseBtn: $("lightboxCloseBtn"),
+  lightboxCanvas: $("lightboxCanvas"),
   presetRow: $("presetRow"),
   challengeAccA: $("challengeAccA"),
   challengeAccB: $("challengeAccB"),
@@ -242,6 +249,8 @@ let fallbackTimer = null;
 let batchRunning = false;
 let batchRows = [];
 let latestBatchSummary = null;
+let latestBatchRound = null;
+let lastLightboxTrigger = null;
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -601,7 +610,7 @@ function renderInspector() {
     ? `One source image. Blue outline = test window, orange outline = chosen training window, hatched = ${model.sharedPixelsWithChosen} shared pixels.`
     : model.designedEntry
       ? `The chosen training crop comes from a different source image, so they share 0 pixels. The crop designed for this tile was train #${model.designedIndex + 1} — the model did not choose it.`
-      : `The chosen training crop comes from a different source image, so they share 0 pixels. In Unseen regions every training crop comes from a new source.`;
+      : `The chosen training crop comes from a different source image, so they share 0 pixels. In Unseen source images every training crop comes from a new source.`;
 
   const labelNodes = [document.createTextNode(`${model.chosenLabel}`)];
   if (model.chosenLabelFlipped) {
@@ -859,10 +868,11 @@ function renderRandomization() {
       : state.mode === "custom"
         ? "Custom image"
         : `Seed ${latestRandResult.pixelSeed}`;
+  const flipNote = state.flipTrainIndex !== null ? " (clean baseline; active flip ignored)" : "";
   els.randSummary.textContent =
     `${srcLabel}, ${baselineResult.condition.label} (${latestRandResult.rounds.toLocaleString("en-US")} label rounds, ${elapsedMs} ms): ` +
     `baseline mean ${latestRandResult.origMeanPct}% (range ${latestRandResult.origMin}–${latestRandResult.origMax}/64, ${latestRandResult.origPerfectCount} perfect) vs ` +
-    `same-source excluded mean ${latestRandResult.exclMeanPct}% (range ${latestRandResult.exclMin}–${latestRandResult.exclMax}/64, ${latestRandResult.exclPerfectCount} perfect).`;
+    `same-source excluded mean ${latestRandResult.exclMeanPct}% (range ${latestRandResult.exclMin}–${latestRandResult.exclMax}/64, ${latestRandResult.exclPerfectCount} perfect).${flipNote}`;
 }
 
 function renderBatchTable(summary) {
@@ -948,6 +958,13 @@ function renderAll() {
   highlightAffected();
   renderInspector();
   renderRandomization();
+  if (latestBatchSummary && !batchRunning) {
+    const stale = state.mode !== "synthetic" || experiment.labelRound !== latestBatchRound;
+    if (stale) {
+      els.batchStatus.textContent =
+        `Showing 100-seed synthetic results from label round ${latestBatchRound + 1} — active view is ${state.mode} (round ${experiment.labelRound + 1}). Re-run to update.`;
+    }
+  }
   const modeLabel =
     state.mode === "satellite"
       ? "Sentinel-2"
@@ -1532,6 +1549,7 @@ function applyBatchProgress(completed, total, summary, labelRound) {
   els.batchStatus.textContent =
     `Label round ${labelRound + 1} · seed ${completed} / ${total} (${(completed * 6 * 64).toLocaleString("en-US")} queries across 3 protocols)...`;
   latestBatchSummary = summary;
+  latestBatchRound = labelRound;
   drawAuditChart(els.auditChartCanvas, summary);
   renderBatchTable(summary);
 }
@@ -1581,6 +1599,7 @@ function startBatchRun(seedCount = 100) {
   batchRunning = true;
   batchRows = [];
   latestBatchSummary = null;
+  latestBatchRound = null;
   els.batchError.hidden = true;
   els.batchError.textContent = "";
   els.runBatchBtn.disabled = true;
@@ -1972,6 +1991,19 @@ els.loadCleanSplitBtn.addEventListener("click", () => {
 
 els.runSplitAuditBtn.addEventListener("click", runCustomSplitAudit);
 
+els.splitAuditInput.addEventListener("input", () => {
+  if (!latestRepair && els.splitRepairPanel.hidden) return;
+  latestRepair = null;
+  els.splitRepairPanel.hidden = true;
+  els.splitRepairCards.replaceChildren();
+  els.applyGroupSplitBtn.disabled = true;
+  els.downloadGroupSplitBtn.disabled = true;
+  els.downloadLockedDropBtn.disabled = true;
+  els.splitAuditPairs.replaceChildren(
+    el("p", "control-note", "Split text edited — click 'Audit & repair split' to recompute before applying or downloading."),
+  );
+});
+
 els.uploadSplitBtn.addEventListener("click", () => {
   els.splitAuditFile.click();
 });
@@ -2073,3 +2105,115 @@ loadExperiment({
 });
 renderAll();
 drawAuditChart(els.auditChartCanvas, latestBatchSummary);
+
+// ---- 3-finding hero quick-jump strip -------------------------------------
+function scrollSmooth(targetEl) {
+  if (!targetEl || typeof targetEl.scrollIntoView !== "function") return;
+  const reduced =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  targetEl.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+}
+
+els.findingRandomBtn.addEventListener("click", () => {
+  state.stage = "explore";
+  loadExperiment({ mode: "synthetic", pixelSeed: 1, labelRound: 0, conditionId: "overlap80", selectedTest: 0, view: "attribution" });
+  renderAll();
+  scrollSmooth($("flowCard"));
+});
+
+els.findingZeroBtn.addEventListener("click", () => {
+  state.stage = "explore";
+  loadExperiment({ mode: "satellite", pixelSeed: 1, labelRound: 0, conditionId: "overlap0", selectedTest: 0, view: "attribution" });
+  renderAll();
+  scrollSmooth($("theoryCard"));
+});
+
+els.findingReversalBtn.addEventListener("click", () => {
+  state.stage = "explore";
+  renderAll();
+  labPanels.renderRealLandCover();
+  scrollSmooth($("multiModelCard"));
+});
+
+// ---- Chart Zoom Lightbox & Escape keyboard handler -----------------------
+function closeLightbox() {
+  if (els.chartLightbox.hidden) return;
+  els.chartLightbox.hidden = true;
+  if (lastLightboxTrigger && typeof lastLightboxTrigger.focus === "function") {
+    lastLightboxTrigger.focus();
+  }
+  lastLightboxTrigger = null;
+}
+
+document.querySelectorAll("[data-expand-chart]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const key = btn.dataset.expandChart;
+    lastLightboxTrigger = btn;
+    let title = null;
+    if (key === "audit") {
+      drawAuditChart(els.lightboxCanvas, latestBatchSummary);
+      title = "100-seed counterfactual leakage audit";
+    } else if (key === "rand") {
+      drawRandomizationChart(els.lightboxCanvas, state.randActive ? latestRandResult : null);
+      title = "1,000-round label randomization distribution";
+    } else {
+      title = labPanels.renderChartTo(key, els.lightboxCanvas);
+    }
+    els.lightboxTitle.textContent = title || "Chart detail";
+    els.chartLightbox.hidden = false;
+    els.lightboxCloseBtn.focus();
+  });
+});
+
+els.lightboxCloseBtn.addEventListener("click", closeLightbox);
+els.chartLightbox.addEventListener("click", (event) => {
+  if (event.target === els.chartLightbox) closeLightbox();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  if (!els.chartLightbox.hidden) {
+    event.preventDefault();
+    closeLightbox();
+  } else if (labPanels.isTourOpen()) {
+    event.preventDefault();
+    labPanels.closeTour({ restoreFocus: true });
+  }
+});
+
+// ---- Keyboard arrow navigation across segmented tab bars -----------------
+function wireSegmentedArrows(container) {
+  if (!container) return;
+  container.addEventListener("keydown", (event) => {
+    const buttons = [...container.querySelectorAll("button:not(:disabled)")];
+    if (buttons.length < 2) return;
+    const idx = buttons.indexOf(document.activeElement);
+    if (idx === -1) return;
+    let nextIdx = -1;
+    if (event.key === "ArrowRight") nextIdx = (idx + 1) % buttons.length;
+    else if (event.key === "ArrowLeft") nextIdx = (idx + buttons.length - 1) % buttons.length;
+    else if (event.key === "Home") nextIdx = 0;
+    else if (event.key === "End") nextIdx = buttons.length - 1;
+    else return;
+    event.preventDefault();
+    buttons[nextIdx].focus();
+  });
+}
+
+for (const group of [els.labModeTabs, $("workspaceTabs"), els.conditionTabs, els.gridViewTabs]) {
+  wireSegmentedArrows(group);
+}
+
+// ---- Debounced responsive chart redraw on viewport resize ----------------
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  if (resizeTimer !== null) clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    resizeTimer = null;
+    labPanels.redrawCharts();
+    drawAuditChart(els.auditChartCanvas, latestBatchSummary);
+    drawRandomizationChart(els.randCanvas, state.randActive ? latestRandResult : null);
+  }, 150);
+});

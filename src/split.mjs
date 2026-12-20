@@ -22,7 +22,7 @@ export const CONDITIONS = Object.freeze([
   Object.freeze({ id: "overlap40", label: "40% overlap", shortLabel: "40%", offset: 6, overlapPercent: 40 }),
   Object.freeze({ id: "overlap20", label: "20% overlap", shortLabel: "20%", offset: 8, overlapPercent: 20 }),
   Object.freeze({ id: "overlap0", label: "Same source, 0% overlap", shortLabel: "0%", offset: 10, overlapPercent: 0 }),
-  Object.freeze({ id: "unseen", label: "Unseen regions", shortLabel: "Unseen", offset: null, overlapPercent: null }),
+  Object.freeze({ id: "unseen", label: "Unseen source images", shortLabel: "Unseen", offset: null, overlapPercent: null }),
 ]);
 
 export function conditionById(id) {
