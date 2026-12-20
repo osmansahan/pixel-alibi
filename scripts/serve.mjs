@@ -6,6 +6,7 @@ import { dirname, resolve, extname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const HOST = process.env.HOST || "127.0.0.1";
 const PORT = Number(process.env.PORT || 4173);
 
 const MIME = {
@@ -23,6 +24,10 @@ const MIME = {
 
 const server = createServer(async (req, res) => {
   try {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      res.writeHead(405, { "Content-Type": "text/plain; charset=utf-8", Allow: "GET, HEAD" });
+      return res.end("Method not allowed");
+    }
     const url = new URL(req.url, "http://localhost");
     let pathname;
     try {
@@ -45,15 +50,16 @@ const server = createServer(async (req, res) => {
     const body = await readFile(filePath);
     res.writeHead(200, {
       "Content-Type": MIME[extname(filePath).toLowerCase()] || "application/octet-stream",
+      "Content-Length": body.length,
       "Cache-Control": "no-store",
     });
-    return res.end(body);
+    return req.method === "HEAD" ? res.end() : res.end(body);
   } catch (err) {
     res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
     return res.end(`Server error: ${err.message}`);
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`Pixel Alibi running at http://localhost:${PORT}/`);
+server.listen(PORT, HOST, () => {
+  console.log(`Pixel Alibi running at http://${HOST === "127.0.0.1" ? "localhost" : HOST}:${PORT}/`);
 });

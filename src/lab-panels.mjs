@@ -122,6 +122,8 @@ export function createLabPanels(doc, callbacks) {
   let lastTheoryKey = "";
   let lastStressSweepKey = "";
   let lastStressPointKey = "";
+  let lastMultiModelKey = "";
+  let cachedMultiModelSuite = null;
   let latestConv = null;
   let latestStressSweep = null;
   let latestStressActive = { activeLeakPct: 100, activeOverlap: 80 };
@@ -352,15 +354,25 @@ export function createLabPanels(doc, callbacks) {
 
   function renderMultiModelOnActive() {
     if (!lastContext || lastContext.customEmpty || !lastContext.baselineResult || !lastContext.unseenResult) return;
-    const suite = evaluateModelSuite(lastContext.baselineResult, {
-      numClasses: 2,
-      seed: lastContext.pixelSeed + lastContext.labelRound * 31,
-      unseenResult: lastContext.unseenResult,
-    });
+    const key = `${lastContext.mode}:${lastContext.customRev ?? 0}:${lastContext.pixelSeed}:${lastContext.labelRound}:${lastContext.conditionId}`;
+    const needsCompute =
+      key !== lastMultiModelKey ||
+      !cachedMultiModelSuite ||
+      els.multiModelTableWrap.children.length === 0;
+    if (needsCompute) {
+      lastMultiModelKey = key;
+      cachedMultiModelSuite = evaluateModelSuite(lastContext.baselineResult, {
+        numClasses: 2,
+        seed: lastContext.pixelSeed + lastContext.labelRound * 31,
+        unseenResult: lastContext.unseenResult,
+      });
+    }
+    const suite = cachedMultiModelSuite;
     const flipNote = lastContext.flipTrainIndex !== null ? " (clean baseline; active flip ignored)" : "";
     els.multiModelSummary.textContent =
       `Evaluated on ${lastContext.modeLabel} · ${suite.conditionLabel} vs Unseen control (coin-flip labels, 50% chance).${flipNote}`;
 
+    if (!needsCompute) return;
     const table = el("table", "live-table");
     const thead = el("thead");
     const hr = el("tr");
@@ -943,6 +955,8 @@ export function createLabPanels(doc, callbacks) {
     els.runMultiModelBtn.disabled = Boolean(ctx.customEmpty);
     els.runBootstrapBtn.disabled = Boolean(ctx.customEmpty);
     if (ctx.customEmpty) {
+      lastMultiModelKey = "";
+      cachedMultiModelSuite = null;
       els.multiModelTableWrap.replaceChildren();
       els.multiModelSummary.textContent =
         "Upload a photo above to evaluate all 5 classifiers on your own image (EuroSAT 10-class below runs independently).";

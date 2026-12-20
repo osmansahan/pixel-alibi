@@ -1442,6 +1442,11 @@ els.inspectModelCBtn.addEventListener("click", () => {
 // ---- Guided presets & hero CTA -------------------------------------------
 els.investigateBtn.addEventListener("click", () => {
   labPanels.closeTour();
+  if (isCustomEmpty()) {
+    els.customImageDropZone.scrollIntoView({ behavior: "smooth", block: "center" });
+    els.customImageBtn.focus();
+    return;
+  }
   state.stage = "investigate";
   renderAll();
   els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1714,7 +1719,13 @@ function finishBatchUi(statusText) {
   els.cancelBatchBtn.disabled = true;
   els.exportCsvBtn.disabled = batchRows.length === 0;
   latestBatchStatusText = statusText;
-  els.batchStatus.textContent = statusText;
+  if (latestBatchSummary && (state.mode !== "synthetic" || experiment.labelRound !== latestBatchRound)) {
+    els.batchStatus.textContent = isCustomEmpty()
+      ? `Showing 100-seed synthetic results from label round ${latestBatchRound + 1} — active view is custom (no photo loaded yet). Re-run in Synthetic Lab to update.`
+      : `Showing 100-seed synthetic results from label round ${latestBatchRound + 1} — active view is ${state.mode} (round ${experiment.labelRound + 1}). Re-run to update.`;
+  } else {
+    els.batchStatus.textContent = statusText;
+  }
 }
 
 function applyBatchProgress(completed, total, summary, labelRound) {

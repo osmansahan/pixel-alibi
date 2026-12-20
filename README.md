@@ -112,7 +112,7 @@ Two findings stand out on real Sentinel-2 data:
 node scripts/replay.mjs evidence-example.json evidence-audit-example.json evidence-v3-satellite-example.json
 ```
 
-URL query parameters mirror mode (`mode=satellite`), workspace stage (`stage=explore|investigate|repair|all`), seed, label round (1-based), condition, selected tile (1-based), applied flip (1-based) and view (`view=attribution`). From the landing hero, the one-click **Real Sentinel-2: 0% overlap leak** button opens the direct showcase link (showing both the active single label round and the 1,000-round mean side by side):
+URL query parameters mirror mode (`mode=satellite`), workspace stage (`stage=explore|investigate|repair|all`), seed, label round (1-based), condition, selected tile (1-based), applied flip (1-based) and view (`view=attribution`). From the landing hero, the one-click **Sentinel-2 · 0% overlap** finding card opens the direct showcase link (showing both the active single label round and the 1,000-round mean side by side):
 
 `?mode=satellite&condition=overlap0&view=attribution`
 
