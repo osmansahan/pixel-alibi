@@ -9,7 +9,7 @@
 // Security invariant: zero innerHTML anywhere. Every DOM node uses createElement/textContent.
 
 import { computeTheoryConvergence, runSourceBootstrap } from "./stats.mjs";
-import { runLeakageStressSweep, runStressTestPoint } from "./stress-test.mjs";
+import { runLeakageStressSweep, runStressTestPoint } from "./stress.mjs";
 import { evaluateModelSuite, runRealLandCoverExperiment } from "./models.mjs";
 import {
   drawBootstrapChart,
@@ -114,6 +114,7 @@ export function createLabPanels(doc, callbacks) {
   let flowRafId = null;
   let tourIndex = -1;
   let stressRafPending = false;
+  let lastStressKey = "";
   let cachedRealClass = null;
   let cachedBootstrapKey = "";
   let latestBootstrap = null;
@@ -208,7 +209,7 @@ export function createLabPanels(doc, callbacks) {
     flowRafId = requestAnimationFrame(tick);
   }
 
-  function renderStressTest() {
+  function renderStressTest(force = false) {
     const datasetMode = els.stressDatasetSelect.value;
     const modelId = els.stressModelSelect.value;
     const overlapPercent = Number(els.stressOverlapSelect.value);
@@ -219,6 +220,9 @@ export function createLabPanels(doc, callbacks) {
 
     const pixelSeed = lastContext && lastContext.mode === "synthetic" ? lastContext.pixelSeed : 1;
     const labelRound = lastContext ? lastContext.labelRound : 0;
+    const stressKey = `${datasetMode}|${modelId}|${overlapPercent}|${leakFractionPct}|${labelNoisePct}|${pixelSeed}|${labelRound}`;
+    if (!force && stressKey === lastStressKey) return;
+    lastStressKey = stressKey;
 
     const pt = runStressTestPoint({
       datasetMode,

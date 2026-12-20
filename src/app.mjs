@@ -321,8 +321,9 @@ function renderModeChrome() {
   const applySeedBtn = els.seedForm.querySelector('button[type="submit"]');
   if (applySeedBtn) applySeedBtn.disabled = !isSynth;
 
-  els.exportBtn.disabled = false;
-  els.tamperDemoBtn.disabled = false;
+  const emptyCustom = isCustom && !customSources;
+  els.exportBtn.disabled = emptyCustom;
+  els.tamperDemoBtn.disabled = emptyCustom;
   els.evidenceModeNote.hidden = !isCustom;
   els.evidenceModeNote.textContent = isCustom
     ? "Custom-image Evidence V3 stores only a pixel digest (never your private photo bytes). Re-select the same local image when verifying."

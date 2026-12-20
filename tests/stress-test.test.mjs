@@ -6,7 +6,7 @@ import {
   buildStressSplit,
   runLeakageStressSweep,
   runStressTestPoint,
-} from "../src/stress-test.mjs";
+} from "../src/stress.mjs";
 
 test("buildStressSplit matches exact unseen (0%) and overlap (100%) boundaries and nests leaked sources", () => {
   const sources = createSources({ pixelSeed: 1, labelRound: 0 });
