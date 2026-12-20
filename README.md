@@ -71,7 +71,7 @@ Two findings stand out on real Sentinel-2 data:
 - **Leakage Attribution Map + live 64-bin histogram.** Accessible 4-class attribution view (`Δ` dependent, `=` retained, `✓` other-correct, `✗` incorrect), live 64-bin colour histogram comparison, true 24-bit RGB Sentinel-2 crops with EuroSAT filename & class provenance, and *Show alternative crop* (`Δd`).
 - **1,000-round label randomization test.** Evaluates 1,000 independent coin-flip label draws in tens of milliseconds on the active mode and condition, plotting baseline vs exclusion distributions side by side.
 - **Dual-strategy Leakage Repair (`Audit & repair your own split`).** Paste or upload any CSV/JSON list of crop windows (`sample_id,source_id,split,x,y,width,height`), view offending source chips and exact pixel overlaps, then repair via either:
-  - **Strategy A — Optimal Minimal-Movement Group Split** (exact dynamic programming, 0% data loss, re-audited to 0 shared sources and 0 overlaps)
+  - **Strategy A — Optimal Minimal-Movement Group Split** (globally exact solver across all supported inputs up to 2,000 rows — no source-count fallback, 0% data loss, re-audited to 0 shared sources and 0 overlaps)
   - **Strategy B — Locked-Test Minimal Drop** (0 test rows moved; drops only leaking training rows and reports exact retention % or honest infeasibility)
 - **Live 100-seed Web Worker reproduction.** Recomputes all 38,400 synthetic test queries × 3 protocols off the main thread with live Canvas chart, per-seed range table and CSV export.
 - **Forecast-then-recompute flips & schema v1/v2 replay.** Flipping any training row forecasts affected tiles independently of recomputation. `scripts/replay.mjs` and the in-page verifier check both schema v1 (`evidence-example.json`) and schema v2 (`evidence-audit-example.json`).
@@ -89,7 +89,7 @@ Two findings stand out on real Sentinel-2 data:
 node scripts/replay.mjs evidence-example.json evidence-audit-example.json
 ```
 
-URL query parameters mirror mode (`mode=satellite`), seed, label round (1-based), condition, selected tile (1-based), applied flip (1-based) and view (`view=attribution`), e.g.:
+URL query parameters mirror mode (`mode=satellite`), seed, label round (1-based), condition, selected tile (1-based), applied flip (1-based) and view (`view=attribution`). From the landing hero, the one-click **Real Sentinel-2: 0% overlap leak** button opens the direct showcase link (showing both the active single label round and the 1,000-round mean side by side):
 
 `?mode=satellite&condition=overlap0&view=attribution`
 
@@ -101,7 +101,7 @@ All dynamic UI output is built with `createElement` / `textContent` (zero `inner
 node --test
 ```
 
-**96 tests, zero dependencies** covering synthetic experiments, counterfactual audits, 1,000-round label randomization, schema v1 & v2 evidence replay/tamper detection, UI view-models & chart geometry, custom split auditing & optimal DP leakage repair, single-image slicing, and the 192-patch EuroSAT Sentinel-2 benchmark. Four deliberate core/audit faults were verified via mutation testing — see [docs/mutation-checks.md](docs/mutation-checks.md). CI runs `node --test` and both evidence replays on every push/PR via [.github/workflows/test.yml](.github/workflows/test.yml).
+**101 tests, zero dependencies** covering synthetic experiments, counterfactual audits, 1,000-round label randomization, schema v1 & v2 evidence replay/tamper detection, UI view-models & chart geometry, custom split auditing & globally exact minimal-movement leakage repair (up to 2,000 rows), single-image slicing, and the 192-patch EuroSAT Sentinel-2 benchmark. Four deliberate core/audit faults were verified via mutation testing — see [docs/mutation-checks.md](docs/mutation-checks.md). CI runs `node --test` and both evidence replays on every push/PR via [.github/workflows/test.yml](.github/workflows/test.yml).
 
 ## Project structure
 
@@ -117,7 +117,7 @@ node --test
 | `src/real-satellite-data.mjs` | 192 bundled EuroSAT Sentinel-2 patches (RGB base64) + 64-bin quantizer |
 | `src/real-satellite.mjs` | Real Satellite Lab factory and 1,000-round benchmark runner |
 | `src/image-lab.mjs` | Pure client-side single-image slicer (12×16 interleaved 2:1 grid) |
-| `src/split-audit.mjs` | CSV/JSON split auditor + dual-strategy Leakage Repair (exact DP + locked-test drop) |
+| `src/split-audit.mjs` | CSV/JSON split auditor + dual-strategy Leakage Repair (exact group split up to 2,000 rows + locked-test drop) |
 | `src/evidence.mjs` | Strict schema v1 & v2 validation, fingerprint, full recomputing replay |
 | `src/ui.mjs` | Pure view models (inspector, hero copy, blind challenge, layouts, URL query) |
 | `src/charts.mjs` | Zero-dependency Canvas 2D renderers (RGB/palette crops, source strips, histogram, charts) |
