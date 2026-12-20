@@ -17,5 +17,5 @@ jobs:
           node-version: 20
       - name: Unit tests
         run: node --test
-      - name: Replay the example evidence file
-        run: node scripts/replay.mjs evidence-example.json
+      - name: Replay v1 and v2 example evidence files
+        run: node scripts/replay.mjs evidence-example.json evidence-audit-example.json

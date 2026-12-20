@@ -1,47 +1,58 @@
 # Pixel Alibi — Code Olympics Winter 2026 · Freestyle
 
-> Can a classifier score perfectly on coin-flip labels? Pick a prediction, flip one training label and see exactly which answers change. Then slide the training crops away while keeping the test images fixed.
-
-**Try it in 60 seconds.** Open the demo (or run it locally below), inspect a tile, use *Forecast the flip*, apply the flip and undo it. Point the forecaster at any training row (1–128), or press *Forecast an unused row* to watch a zero-prediction forecast come true. Set the overlap to *Same source, 0% overlap*, then select *Unseen regions*. Compare accuracy with the number of predictions that retrieved their own source — then export the evidence file and verify it.
+> Pixel Alibi is an interactive machine learning experiment that investigates why a classifier can achieve 100% accuracy on coin-flip labels.
+>
+> Across 6,400 predictions at 80% crop overlap, accuracy reaches **100%**. Excluding one unrelated training example (placebo) per query leaves accuracy at **100%**. Excluding the single example from the same source reduces it to **50.56%** (3,164 predictions changed).
+>
+> Every prediction can be inspected, attributed, flipped, reproduced live in your browser, and independently replayed.
 
 **Live demo:** *to be added after deployment — until then run it locally below.*
 
+## Try it in 60 seconds
+
+1. Open the live demo (or run `node scripts/serve.mjs` below).
+2. Click **Investigate the leak →** to see the three-way counterfactual comparison on the default seed (100% baseline · 100% placebo · 54.69% after same-source exclusion).
+3. Click any of the four **guided scenarios** in the hero:
+   - `1. 100% leak (80%)` — switches straight to the Leakage Attribution map (29 dependent, 35 retained).
+   - `2. 3-tile ripple (40%, flip #1)` — shows a single training label flip changing tiles #1, #28 and #58.
+   - `3. Zero-effect unused row` — shows a forecast of zero affected predictions matching recomputation.
+   - `4. Full collapse (Unseen)` — removes shared sources completely; exclusion changes 0 predictions.
+4. Click any test tile to inspect its source-image diagram, live **64-bin colour histogram**, counterfactual alternative neighbour (toggle *Show alternative crop*), and *Forecast → Apply → Undo* flip tool.
+5. Scroll to **Reproduce 100 experiments live in your browser** and run all 38,400 test queries across 3 protocols in a Web Worker, with live chart plotting and CSV export.
+6. Press **Test a tampered copy** to watch the evidence replay catch a single modified audit field (`audit.excludedNeighbours[0]`) and refuse it without touching the running screen.
+
 ## Run locally (no install, no dependencies)
 
-Requires Node.js 18 or newer. There are no npm dependencies.
+Requires Node.js 18 or newer. There are no runtime dependencies.
 
 ```bash
 node scripts/serve.mjs
 ```
 
-Then open <http://localhost:4173/>. Or serve the folder with any static host — `index.html` at the repository root is the entry point (GitHub Pages works as-is).
-
-## What you are looking at
-
-Every source image was labelled by flipping a fair coin. The model only ever sees a 64-bin colour histogram of a 10×10 crop, yet in the default condition it scores **64/64**. Nothing is wrong with the classifier; the *evaluation* is leaking. Training crops overlap the test crops, so the nearest neighbour is usually the same source image wearing a slightly shifted window — and it carries the identical coin-flip label.
-
-The experiment lets you prove that mechanism yourself, one prediction at a time:
-
-1. **Inspect a prediction.** Click any of the 64 test tiles. You see the test crop, the training crop the model *actually chose*, both labels, the histogram distance, and a diagram of the source image showing both windows and their hatched overlap.
-2. **Flip one training label.** The inspector first *forecasts* which predictions depend on the training row chosen for the selected tile. You can also type any training row from 1 to 128, or press *Forecast an unused row*: because 64 predictions can choose at most 64 of the 128 rows, an unused row always exists and its forecast is *no predictions*. *Apply the flip* recomputes the model from scratch and compares the forecast with the recomputation openly. *Undo the flip* restores the baseline exactly.
-3. **Remove the overlap.** Move from 80% shared pixels down to *Same source, 0% overlap* (windows from the same image sharing no pixel), then to *Unseen regions* (training crops from entirely new source images). The test tiles never change, so accuracy collapses for one reason only: source reuse is gone.
-4. **Share the exact screen.** Seed, label round, condition, selected tile and the applied flip are mirrored in the address bar, for example `?seed=42&condition=overlap40&test=7&flip=65`. Opening such a link restores that experiment; defaults are omitted and unknown or invalid parameters are ignored, so a hand-edited link still opens a working page.
+Then open <http://localhost:4173/>. Or serve the folder with any static host — `index.html` at the repository root uses relative paths only, so GitHub Pages subdirectory hosting works as-is.
 
 ## What is new here
 
-- **Forecast and recomputation are separate code paths.** The forecast only reads which training rows the current predictions chose; it never runs the flipped model. Applying the flip recomputes the entire run from scratch, and the page shows whether the forecast matched (a mismatch would be displayed in red — nothing forces the two to agree).
-- **One fixed test set, two different controls.** Every condition keeps the same 64 locked test tiles. *Same source, 0% overlap* removes shared pixels while keeping the shared source image; *Unseen regions* removes the shared source as well. Together they separate "overlapping pixels" from "reusing a source image".
-- **Recomputing evidence instead of a stored score.** An exported evidence file is not trusted: `node scripts/replay.mjs` regenerates sources, crops, distances, neighbours, predictions, flip forecast and actual changes from the seeds, and names the first field that differs.
+- **Placebo-controlled counterfactual audit.** For every locked test query on the clean baseline, `src/audit.mjs` re-predicts twice: once excluding that query's same-source training row, and once excluding a deterministic different-source placebo row (`64 + ((testIndex + 1) % 64)`). Original training indices and lowest-index tie-breaking are preserved.
+- **Leakage Attribution Map + live 64-bin histogram.** Toggle between *Prediction accuracy* and *Leakage attribution* (4 accessible classes with distinct icons, borders and colours: dependent `Δ`, retained `=`, other-correct `✓`, incorrect `✗`). Inside the inspector, see the exact 64-bin colour histogram the 1-NN model compares, alongside the alternative crop selected after same-source exclusion.
+- **Forecast and recomputation are separate code paths.** Flipping a training label forecasts affected tiles from the pre-flip neighbours only, then recomputes the entire run from scratch and openly compares forecast vs reality.
+- **Live 100-seed Web Worker reproduction.** Recompute all 100 seeds × 6 conditions × 3 protocols directly in the browser without freezing the UI, view the live SVG-free Canvas chart (`Unseen` isolated past a vertical divider), and export the full per-seed CSV.
+- **Recomputing evidence replay (schema v1 & v2).** Exported evidence files are never trusted: `scripts/replay.mjs` and the in-page verifier regenerate sources, splits, distances, predictions, flip forecasts and (in v2) every counterfactual audit field from the seeds.
 
-These pieces build on standard ideas (nearest-neighbour histograms, leakage controls, deterministic replay); the contribution is a small, dependency-free demonstration that puts them in one interactive page.
+## Counterfactual audit reference (100 seeds, seeds 1–100)
 
-## Why this is leakage, not skill — in one decomposition
+Reproduce with `node scripts/run-audit100.mjs` (or click *Run 100 experiments* in the browser):
 
-At 40% overlap, in the 100-seed reference run, 4,000 of 6,400 predictions retrieved a crop from their own source image — and were all correct, because both crops inherit the same label from that source. The remaining 2,400 split 1,176 / 2,400: chance. If neighbour choice is label-blind (the page shows it is — redrawing all labels leaves every neighbour and distance identical), expected accuracy is `0.5 + 0.5·q`, where `q` is the same-source rate. The on-screen *Why does the score collapse?* panel recomputes this decomposition for the experiment in front of you.
+| Condition | Baseline / 6,400 | Same-source excluded / 6,400 | Placebo / 6,400 | Changed | Drop (pp) |
+|---|---:|---:|---:|---:|---:|
+| 80% overlap | 6,400 (100%) | 3,236 (50.56%) | 6,400 (100%) | 3,164 | 49.44 |
+| 60% overlap | 6,375 (99.61%) | 3,218 (50.28%) | 6,375 (99.61%) | 3,157 | 49.33 |
+| 40% overlap | 5,176 (80.88%) | 3,160 (49.38%) | 5,181 (80.95%) | 2,016 | 31.50 |
+| 20% overlap | 3,538 (55.28%) | 3,155 (49.3%) | 3,546 (55.41%) | 383 | 5.98 |
+| Same source, 0% overlap | 3,216 (50.25%) | 3,187 (49.8%) | 3,213 (50.2%) | 29 | 0.45 |
+| Unseen regions | 3,158 (49.34%) | 3,158 (49.34%) | 3,155 (49.3%) | 0 | 0.00 |
 
-A label flip alone only proves *dependence* on a training row; it can also change predictions in the unseen control. The leakage conclusion comes from the combination: shared source + shared pixels + the fixed-test comparisons + the chance-level remainder.
-
-## Reference results (100 seeds, seeds 1–100)
+## Baseline reference results (100 seeds, seeds 1–100)
 
 Reproduce with `node scripts/run100.mjs`:
 
@@ -54,32 +65,35 @@ Reproduce with `node scripts/run100.mjs`:
 | Same source, 0% overlap | 3,216 | 50.25% | 49 | 21–42 |
 | Unseen regions | 3,158 | 49.34% | 0 | 21–41 |
 
-Those are synthetic images with noise labels by construction. They demonstrate source reuse in a controlled setting; they are **not** a claim about accuracy on real satellite imagery or about other classifiers.
+At 40% overlap, 4,000 of 6,400 predictions retrieved a crop from their own source image and were all correct; the remaining 2,400 split 1,176 / 2,400 (chance). Expected accuracy under label-blind neighbour choice is `0.5 + 0.5·q`, where `q` is the same-source rate.
+
+## Shareable URLs
+
+Seed, label round (1-based), condition, selected tile (1-based), applied flip (1-based) and view mode (`view=attribution`) are mirrored in the address bar via `history.replaceState`, for example:
+
+`?seed=42&condition=overlap40&test=7&view=attribution`
+
+Defaults are omitted so the bare URL stays clean; invalid or unknown parameters are silently ignored.
 
 ## Method (the exact contract the code implements)
 
-1. **Sources.** 192 images of 20×10 pixels, values 0–63, from the pixel-seed stream. One independent fair coin-flip label per source from a separate stream (label seed derived from pixel seed + round; the interface and the URL `round` parameter count rounds from 1, while the evidence file stores the 0-based `labelRound`).
-2. **Fixed split.** Test = left 10×10 crop of sources 1–64 (locked). Training = sources 65–128 fixed crops plus, per condition, either a shifted second crop of each test source (offsets 2, 4, 6, 8, 10 px → 80%, 60%, 40%, 20%, 0% of the 100 test pixels shared), or — for *Unseen regions* — sources 129–192 instead. Training size is always 128, test always 64.
-3. **Prediction.** 64-bin colour histogram per crop (counts sum to 100). Nearest training histogram by squared Euclidean distance; ties go to the lowest training index. The prediction code receives histograms and training labels only — there is no parameter through which a test label could reach it. Test labels are used afterwards for scoring; source ids and coordinates are used only for explanation.
-4. **Three distinct actions.** *Redraw all labels* changes only yes/no answers (images, windows, distances and neighbour ids stay fixed). *Flip one training label* changes one copied training label for that run only. *Changing overlap / unseen* moves only the second half of the training crops. Changing condition, seed or label round clears any flip, and the screen says so.
-5. **Seeds typed in the field.** Leaving the seed field with a valid *new* seed applies it immediately (resetting the label round to 1 and clearing any flip), so a following click on *Redraw all labels* can never silently act on the previous seed. Invalid text shows an error and leaves the running experiment unchanged.
+1. **Sources.** 192 images of 20×10 pixels, values 0–63, from the pixel-seed stream. One independent fair coin-flip label per source from a separate stream (UI and URL count rounds from 1; evidence files store 0-based `labelRound`).
+2. **Fixed split.** Test = left 10×10 crop of sources 1–64 (locked across all conditions). Training = sources 65–128 fixed crops plus either a shifted second crop of each test source (offsets 2, 4, 6, 8, 10 px → 80%–0% overlap) or — for *Unseen regions* — sources 129–192. Training size is always 128, test always 64.
+3. **Prediction.** 64-bin colour histogram per crop (counts sum to 100). Nearest training histogram by squared Euclidean distance; ties resolve to the lowest training index. Neither `predictAll` nor `predictExcluding` accepts test labels.
+4. **Counterfactual leakage audit.** Only runs on clean baselines (`flipTrainIndex === null`); never silently mixed with a label flip. Same-source exclusion drops the training row matching `test.sourceId` (leaving `unseen` unchanged). Placebo exclusion drops `64 + ((testIndex + 1) % 64)`, verified disjoint from `test.sourceId`.
+5. **Three distinct user actions.** *Redraw all labels* changes only answers (neighbours and distances stay fixed). *Flip one training label* modifies one training row on a per-run copy. *Changing overlap / unseen* moves only the second half of training crops. Changing condition, seed or label round clears any active flip and displays a notice.
 
-## Evidence files and independent replay
+## Evidence files (schema v1 and v2) and independent replay
 
-*Export evidence (.json)* downloads the current experiment: schema and generator versions, seeds, condition, all crop windows with source ids and labels, neighbours, distances, predictions, counts, and — for a flipped run — the forecast and the actual changed set. `evidence-example.json` in this repository is one such file (seed 1, 40% overlap, train #1 flipped; the file stores `labelRound: 0`, displayed as label round 1).
-
-Replay it without trusting any stored number:
+*Export evidence (.json)* produces schema v2 files including the full `audit` block on clean baselines (or `audit: null` on flipped runs). Both schema v1 (`evidence-example.json`) and schema v2 (`evidence-audit-example.json`) replay cleanly:
 
 ```bash
-node scripts/replay.mjs evidence-example.json
-# PASS evidence-example.json — seed 1, label round 1, overlap40, flipped train #1: 49/64 correct, 38/64 same-source neighbours
+node scripts/replay.mjs evidence-example.json evidence-audit-example.json
 ```
 
-The replay regenerates the sources from the seeds, rebuilds the split, re-predicts, and compares every field — reporting the first mismatch by field name and example index (try changing one prediction in a copy). A fingerprint covers fields that recomputation cannot reach. Note honestly: a passing replay proves the file is internally consistent, not who produced it. Inside the web page, *Verify an evidence file* runs the same checks and can load a verified experiment.
+Strict validation checks exact key sets at every level (unknown fields are rejected by name), `generatorVersion === "1.0.0"`, paired `forecast`/`actualChanged`, `audit.protocolVersion === 1`, `labelSeed` derivation, and full recomputation of every neighbour, distance, prediction, exclusion index, placebo index and attribution class. A passing replay proves internal consistency, not who produced the file.
 
-The schema is strict: every required field must be present, `generatorVersion` must match `"1.0.0"`, **unknown fields at any level are rejected by name** (for example `train[3].pixels` or `test[1].rect.rotation`), `forecast` and `actualChanged` must both be arrays or both `null` and may only be non-null when a training row was flipped, and `labelSeed` is checked against the seed derivation before anything else is recomputed.
-
-Malformed input (empty, negative, fractional or overflowing seeds; broken JSON; unsupported schema or generator version; oversized files; unknown or missing fields; one-sided forecast/actualChanged; mismatched `labelSeed`) is rejected with a field-named message and the running experiment stays usable.
+All dynamic UI output is rendered with `createElement` / `textContent` (zero `innerHTML` usage in `src/app.mjs`), so hostile keys inside malformed evidence files cannot inject markup.
 
 ## Tests
 
@@ -87,9 +101,13 @@ Malformed input (empty, negative, fractional or overflowing seeds; broken JSON; 
 node --test
 ```
 
-56 tests, no dependencies. They cover, among others: test-answer secrecy (changing answers cannot move predictions, neighbours or distances); label-independent neighbour choice; forecast-vs-recomputed flip equality for rows affecting zero, one and many predictions (including the seed-1 cases: at 80% overlap tile #1 depends on train #65; at 40% flipping train #1 changes tiles #1, #28, #58); no state leaking across conditions; fairness of the fixed test set across all six conditions; crop geometry against a brute-force pixel count; tie-breaking; the dot-product route to squared distance; evidence round-trips and tamper detection; rejection of unknown fields, unsupported `generatorVersion`, missing/one-sided forecast pairs and tampered `labelSeed`; zero-impact flipped runs in the evidence file; training-row validation; unused-row selection; source-diagram non-overlap layout and cleared-flip notices; URL query parsing and building; and seed-input validation. Three deliberate faults were injected one at a time into a scratch copy to confirm the relevant tests break — see [docs/mutation-checks.md](docs/mutation-checks.md).
+**77 tests, zero dependencies.** They cover:
+- All 56 original v1 tests (test-answer secrecy, label-independent neighbours, flip forecast vs recomputation, state isolation, crop geometry, tie-breaking, dot-product distance cross-check, seed/row/URL validation, source-diagram non-overlap layout, cleared-flip notices, and schema v1 replay/tamper detection).
+- **10 counterfactual audit tests** (`tests/audit.test.mjs`): seed-1 reference, `unseen` identity, disjoint placebo verification, independent filtered brute-force cross-check, lowest-index tie-breaking after exclusion, test-answer secrecy under exclusion, non-mutation, conservation laws, batch summary + CSV serialization, and full 100-seed reference reproduction.
+- **5 schema v2 evidence tests** (`tests/evidence.test.mjs`): clean and `unseen` v2 round-trips, flipped v2 pairing rules, unknown/invalid audit key rejection, field+index tamper detection across audit fields, and replay of both committed example files.
+- **6 v2 UI helper tests** (`tests/ui.test.mjs`): `classifyAttribution` & metadata, `heroCopyForRun`, `histogramChartModel`, `auditChartLayout` bounds & `unseen` divider separation, `nextChangedTestIndex`, and `view=attribution` URL round-trips.
 
-GitHub Actions runs the same test suite and the example replay on every push and pull request — see [.github/workflows/test.yml](.github/workflows/test.yml).
+Four deliberate faults were injected one at a time into a scratch copy to confirm the tests catch them — see [docs/mutation-checks.md](docs/mutation-checks.md). GitHub Actions runs `node --test` and both example replays on every push and pull request — see [.github/workflows/test.yml](.github/workflows/test.yml).
 
 ## Project structure
 
@@ -97,21 +115,26 @@ GitHub Actions runs the same test suite and the example replay on every push and
 |---|---|
 | `src/generate.mjs` | Seeds, deterministic pixel generation, independent label rounds |
 | `src/geometry.mjs` | Crop-rectangle intersection (exact shared-pixel counts) |
-| `src/split.mjs` | The fixed 192-source layout and the six conditions |
-| `src/predict.mjs` | Histograms, distances, tie rule — no access to test labels |
+| `src/split.mjs` | Fixed 192-source layout and six conditions |
+| `src/predict.mjs` | 64-bin histograms, squared Euclidean distance, tie rule — no test labels |
 | `src/experiment.mjs` | Scoring, flips on copies, forecast-then-recompute trials |
-| `src/evidence.mjs` | Strict evidence schema, fingerprint, full recomputing replay |
-| `src/ui.mjs` | Pure view models and input rules (inspector data, formatting, validation, URL query build/parse) |
-| `src/app.mjs` | DOM rendering, canvases, keyboard support, URL state, export/import |
-| `index.html`, `styles.css` | Page skeleton and presentation |
+| `src/audit.mjs` | Counterfactual same-source & placebo exclusion, attribution, batch summary, CSV |
+| `src/audit-worker.mjs` | Module Web Worker executing 100-seed counterfactual reproduction |
+| `src/evidence.mjs` | Strict schema v1 & v2 validation, fingerprint, full recomputing replay |
+| `src/ui.mjs` | Pure view models (inspector, hero copy, histogram, chart layout, URL query, presets) |
+| `src/app.mjs` | Safe DOM rendering (`textContent` only), canvases, keyboard nav, worker & tamper demo |
+| `index.html`, `styles.css` | Accessible page skeleton, Open Graph metadata, responsive presentation |
 | `scripts/serve.mjs` | Zero-dependency local static server |
-| `scripts/replay.mjs` | Command-line evidence verifier |
-| `scripts/run100.mjs` | Reproduces the 100-seed reference table, including the per-seed range |
-| `.github/workflows/test.yml` | Runs `node --test` and the example replay on push and pull request |
+| `scripts/replay.mjs` | CLI verifier for v1 and v2 evidence files |
+| `scripts/run100.mjs` | Reproduces the 100-seed baseline reference table |
+| `scripts/run-audit100.mjs` | Reproduces the 100-seed counterfactual audit reference table |
+| `evidence-example.json` | Committed schema v1 example (seed 1, 40% overlap, train #1 flipped) |
+| `evidence-audit-example.json` | Committed schema v2 example (seed 1, 80% overlap, full counterfactual audit) |
+| `.github/workflows/test.yml` | Runs `node --test` and replays both example files on push/PR |
 
 ## Limitations
 
-All imagery is synthetic; no real satellite data is used or implied. Neighbouring real-world crops can genuinely resemble each other, which is why the same-source 0% condition and the unseen-source control are kept separate throughout. Single-seed scores vary around the reference averages — the per-seed range column shows how widely (for example 41–60 of 64 at 40% overlap) — and the page never substitutes the 100-seed table for the experiment on screen. Flipping a label demonstrates dependence on a training row, not by itself leakage (see above). An evidence file's FNV-1a 32-bit fingerprint is an integrity check, not a cryptographic signature.
+All imagery is synthetic and labels are pure noise by construction; this measures source reuse in a controlled setting and makes no claim about real satellite imagery or other classifiers. The deterministic placebo index (`64 + ((testIndex + 1) % 64)`) assumes the fixed 64-test / 128-train layout. Single-seed scores vary widely around the 100-seed averages (e.g. 41–60 of 64 at 40% overlap). The FNV-1a 32-bit fingerprint is an integrity check, not a cryptographic signature.
 
 ## AI assistance
 
