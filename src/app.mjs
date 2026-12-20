@@ -215,10 +215,13 @@ const state = {
 let experiment = createExperiment({ pixelSeed: 1, labelRound: 0 });
 let customSources = null;
 let customImageName = null;
+let customImageRev = 0;
 let baselineResult = null;
 let baselineAudit = null;
 let currentResult = null;
 let latestRandResult = null;
+let latestRandKey = "";
+let latestRandElapsedMs = 0;
 let latestRepair = null;
 let cachedRealVsSynth = null;
 
@@ -250,6 +253,7 @@ let batchRunning = false;
 let batchRows = [];
 let latestBatchSummary = null;
 let latestBatchRound = null;
+let latestBatchStatusText = "";
 let lastLightboxTrigger = null;
 
 function el(tag, className, text) {
@@ -853,15 +857,25 @@ function buildCompareBars() {
   els.compareBars.replaceChildren(...buttons);
 }
 
-function renderRandomization() {
+function renderRandomization({ forceDraw = false } = {}) {
+  const stageVisible = state.stage === "repair" || state.stage === "all";
   if (!state.randActive || !baselineResult || !baselineAudit) {
-    drawRandomizationChart(els.randCanvas, null);
+    if (forceDraw || stageVisible) {
+      drawRandomizationChart(els.randCanvas, null);
+    }
     return;
   }
-  const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
-  latestRandResult = runLabelRandomization(baselineResult, baselineAudit, { rounds: 1000, startRound: 0 });
-  const elapsedMs = Math.max(1, Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - t0));
-  drawRandomizationChart(els.randCanvas, latestRandResult);
+  const key = `${state.mode}:${customImageRev}:${baselineResult.pixelSeed}:${baselineResult.conditionId}`;
+  const recomputed = key !== latestRandKey || !latestRandResult;
+  if (recomputed) {
+    const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+    latestRandResult = runLabelRandomization(baselineResult, baselineAudit, { rounds: 1000, startRound: 0 });
+    latestRandElapsedMs = Math.max(1, Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - t0));
+    latestRandKey = key;
+  }
+  if (forceDraw || recomputed || stageVisible) {
+    drawRandomizationChart(els.randCanvas, latestRandResult);
+  }
   const srcLabel =
     state.mode === "satellite"
       ? "Real Sentinel-2"
@@ -870,7 +884,7 @@ function renderRandomization() {
         : `Seed ${latestRandResult.pixelSeed}`;
   const flipNote = state.flipTrainIndex !== null ? " (clean baseline; active flip ignored)" : "";
   els.randSummary.textContent =
-    `${srcLabel}, ${baselineResult.condition.label} (${latestRandResult.rounds.toLocaleString("en-US")} label rounds, ${elapsedMs} ms): ` +
+    `${srcLabel}, ${baselineResult.condition.label} (${latestRandResult.rounds.toLocaleString("en-US")} label rounds, ${latestRandElapsedMs} ms): ` +
     `baseline mean ${latestRandResult.origMeanPct}% (range ${latestRandResult.origMin}–${latestRandResult.origMax}/64, ${latestRandResult.origPerfectCount} perfect) vs ` +
     `same-source excluded mean ${latestRandResult.exclMeanPct}% (range ${latestRandResult.exclMin}–${latestRandResult.exclMax}/64, ${latestRandResult.exclPerfectCount} perfect).${flipNote}`;
 }
@@ -957,13 +971,11 @@ function renderAll() {
   }
   highlightAffected();
   renderInspector();
-  renderRandomization();
   if (latestBatchSummary && !batchRunning) {
     const stale = state.mode !== "synthetic" || experiment.labelRound !== latestBatchRound;
-    if (stale) {
-      els.batchStatus.textContent =
-        `Showing 100-seed synthetic results from label round ${latestBatchRound + 1} — active view is ${state.mode} (round ${experiment.labelRound + 1}). Re-run to update.`;
-    }
+    els.batchStatus.textContent = stale
+      ? `Showing 100-seed synthetic results from label round ${latestBatchRound + 1} — active view is ${state.mode} (round ${experiment.labelRound + 1}). Re-run to update.`
+      : latestBatchStatusText;
   }
   const modeLabel =
     state.mode === "satellite"
@@ -974,6 +986,7 @@ function renderAll() {
   labPanels.update({
     mode: state.mode,
     modeLabel,
+    customRev: customImageRev,
     stage: state.stage,
     conditionId: state.conditionId,
     pixelSeed: experiment.pixelSeed,
@@ -988,6 +1001,10 @@ function renderAll() {
     overlap0Result: getCachedBaseline("overlap0"),
     unseenResult: getCachedBaseline("unseen"),
   });
+  renderRandomization();
+  if (state.stage === "repair" || state.stage === "all") {
+    drawAuditChart(els.auditChartCanvas, latestBatchSummary);
+  }
   syncUrl();
 }
 
@@ -1189,6 +1206,7 @@ async function handleCustomImageFile(file) {
     ctx.drawImage(img, 0, 0, w, h);
     const rgba = ctx.getImageData(0, 0, w, h).data;
     customSources = sliceSingleImageIntoSources(rgba, w, h);
+    customImageRev += 1;
     customImageName = file.name;
     state.mode = "custom";
     experiment = createExperimentFromPixels({
@@ -1519,7 +1537,7 @@ els.undoFlipBtn.addEventListener("click", () => {
 // ---- 1,000-round label randomization -------------------------------------
 els.runRandBtn.addEventListener("click", () => {
   state.randActive = true;
-  renderRandomization();
+  renderRandomization({ forceDraw: true });
 });
 
 // ---- Browser 100-seed batch runner ---------------------------------------
@@ -1540,6 +1558,7 @@ function finishBatchUi(statusText) {
   els.runBatchBtn.disabled = false;
   els.cancelBatchBtn.disabled = true;
   els.exportCsvBtn.disabled = batchRows.length === 0;
+  latestBatchStatusText = statusText;
   els.batchStatus.textContent = statusText;
 }
 
@@ -1600,6 +1619,7 @@ function startBatchRun(seedCount = 100) {
   batchRows = [];
   latestBatchSummary = null;
   latestBatchRound = null;
+  latestBatchStatusText = "";
   els.batchError.hidden = true;
   els.batchError.textContent = "";
   els.runBatchBtn.disabled = true;
@@ -1672,9 +1692,11 @@ els.exportCsvBtn.addEventListener("click", () => {
 function currentEvidenceObject() {
   const boot = labPanels.getLatestBootstrapFor({
     mode: state.mode,
+    customRev: customImageRev,
     pixelSeed: experiment.pixelSeed,
     labelRound: experiment.labelRound,
     conditionId: state.conditionId,
+    flipTrainIndex: state.flipTrainIndex,
   });
   const stats = boot
     ? {
@@ -1992,10 +2014,21 @@ els.loadCleanSplitBtn.addEventListener("click", () => {
 els.runSplitAuditBtn.addEventListener("click", runCustomSplitAudit);
 
 els.splitAuditInput.addEventListener("input", () => {
-  if (!latestRepair && els.splitRepairPanel.hidden) return;
+  if (
+    !latestRepair &&
+    els.splitRepairPanel.hidden &&
+    els.splitAuditMetrics.children.length === 0 &&
+    els.splitSourceBreakdown.children.length === 0
+  ) {
+    return;
+  }
   latestRepair = null;
   els.splitRepairPanel.hidden = true;
   els.splitRepairCards.replaceChildren();
+  els.splitAuditMetrics.replaceChildren();
+  els.splitSourceBreakdown.replaceChildren();
+  els.splitAuditError.hidden = true;
+  els.splitAuditError.textContent = "";
   els.applyGroupSplitBtn.disabled = true;
   els.downloadGroupSplitBtn.disabled = true;
   els.downloadLockedDropBtn.disabled = true;
@@ -2079,6 +2112,9 @@ const labPanels = createLabPanels(document, {
     });
     renderAll();
   },
+  onSelectTileFromFlow(index) {
+    selectTest(index);
+  },
   onInspectTileFromFlow(index) {
     state.stage = "investigate";
     renderAll();
@@ -2117,6 +2153,7 @@ function scrollSmooth(targetEl) {
 }
 
 els.findingRandomBtn.addEventListener("click", () => {
+  labPanels.closeTour();
   state.stage = "explore";
   loadExperiment({ mode: "synthetic", pixelSeed: 1, labelRound: 0, conditionId: "overlap80", selectedTest: 0, view: "attribution" });
   renderAll();
@@ -2124,6 +2161,7 @@ els.findingRandomBtn.addEventListener("click", () => {
 });
 
 els.findingZeroBtn.addEventListener("click", () => {
+  labPanels.closeTour();
   state.stage = "explore";
   loadExperiment({ mode: "satellite", pixelSeed: 1, labelRound: 0, conditionId: "overlap0", selectedTest: 0, view: "attribution" });
   renderAll();
@@ -2131,6 +2169,7 @@ els.findingZeroBtn.addEventListener("click", () => {
 });
 
 els.findingReversalBtn.addEventListener("click", () => {
+  labPanels.closeTour();
   state.stage = "explore";
   renderAll();
   labPanels.renderRealLandCover();

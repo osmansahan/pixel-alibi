@@ -383,8 +383,15 @@ export function drawRandomizationChart(canvas, randResult) {
     ? [[0, "0%"], [32, "50%"], [64, "100%"]]
     : [[0, "0 (0%)"], [16, "16 (25%)"], [32, "32 (50%)"], [48, "48 (75%)"], [64, "64 (100%)"]];
   for (const [count, label] of ticks) {
-    ctx.fillText(label, layout.xForCount(count), layout.plotBottom + 8);
+    if (count === layout.total) {
+      ctx.textAlign = "right";
+      ctx.fillText(label, layout.width - 8, layout.plotBottom + 8);
+    } else {
+      ctx.textAlign = "center";
+      ctx.fillText(label, layout.xForCount(count), layout.plotBottom + 8);
+    }
   }
+  ctx.textAlign = "center";
   ctx.fillStyle = "#5d6b78";
   ctx.font = "12px system-ui, sans-serif";
   ctx.fillText("Correct predictions / 64", layout.plotLeft + layout.plotWidth / 2, layout.plotBottom + 28);
@@ -423,7 +430,7 @@ export function drawRandomizationChart(canvas, randResult) {
   ctx.fillStyle = "#5d6b78";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  ctx.font = "10.5px system-ui, sans-serif";
+  ctx.font = "12px system-ui, sans-serif";
   ctx.fillText(String(maxFreq), layout.plotLeft - 6, layout.plotTop + 4);
   ctx.fillText("0", layout.plotLeft - 6, layout.plotBottom);
 

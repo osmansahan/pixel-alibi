@@ -117,7 +117,9 @@ export function createLabPanels(doc, callbacks) {
   let tourIndex = -1;
   let activeTourTargetEl = null;
   let stressRafPending = false;
-  let lastStressKey = "";
+  let lastTheoryKey = "";
+  let lastStressSweepKey = "";
+  let lastStressPointKey = "";
   let latestConv = null;
   let latestStressSweep = null;
   let latestStressActive = { activeLeakPct: 100, activeOverlap: 80 };
@@ -130,7 +132,10 @@ export function createLabPanels(doc, callbacks) {
   let lastDetectiveModel = null;
 
   function renderTheory(ctx) {
+    const stageVisible = ctx.stage === "explore" || ctx.stage === "all";
     if (!ctx.baselineResult || !ctx.baselineAudit || ctx.flipTrainIndex !== null) {
+      lastTheoryKey = "";
+      latestConv = null;
       els.theoryMetrics.replaceChildren(
         metricTile(
           "Theory convergence",
@@ -139,33 +144,36 @@ export function createLabPanels(doc, callbacks) {
         ),
       );
       els.theoryScopeNote.textContent = "Holds strictly for label-independent 1-NN on balanced coin-flip labels.";
-      latestConv = null;
-      drawConvergenceChart(els.convergenceCanvas, null);
+      if (stageVisible) drawConvergenceChart(els.convergenceCanvas, null);
       return;
     }
 
-    const conv = computeTheoryConvergence(ctx.baselineResult, ctx.baselineAudit, {
-      maxRounds: 1000,
-      startRound: 0,
-    });
-    latestConv = conv;
-    const gapSign = conv.gapBaselinePP >= 0 ? "+" : "";
-    els.theoryMetrics.replaceChildren(
-      metricTile("Same-source rate q", `${conv.sameSourceCount} / ${conv.total}`, `q = ${conv.q.toFixed(4)}`),
-      metricTile("Theory 0.5 + 0.5q", `${conv.theoreticalBaselinePct.toFixed(2)}%`, "Exact expected baseline"),
-      metricTile(
-        "Measured 1,000-round mean",
-        `${conv.measuredBaselinePct.toFixed(2)}%`,
-        `Gap: ${gapSign}${conv.gapBaselinePP.toFixed(3)} pp`,
-      ),
-      metricTile(
-        "After exclusion (theory → mean)",
-        `${conv.theoreticalExcludedPct.toFixed(2)}% → ${conv.measuredExcludedPct.toFixed(2)}%`,
-        `Gap: ${conv.gapExcludedPP >= 0 ? "+" : ""}${conv.gapExcludedPP.toFixed(3)} pp`,
-      ),
-    );
-    els.theoryScopeNote.textContent = `${conv.formulaScope} (${ctx.baselineResult.condition.label}, ${ctx.modeLabel}).`;
-    drawConvergenceChart(els.convergenceCanvas, conv);
+    const theoryKey = `${ctx.mode}:${ctx.customRev ?? 0}:${ctx.pixelSeed}:${ctx.conditionId}`;
+    if (theoryKey !== lastTheoryKey || !latestConv) {
+      lastTheoryKey = theoryKey;
+      const conv = computeTheoryConvergence(ctx.baselineResult, ctx.baselineAudit, {
+        maxRounds: 1000,
+        startRound: 0,
+      });
+      latestConv = conv;
+      const gapSign = conv.gapBaselinePP >= 0 ? "+" : "";
+      els.theoryMetrics.replaceChildren(
+        metricTile("Same-source rate q", `${conv.sameSourceCount} / ${conv.total}`, `q = ${conv.q.toFixed(4)}`),
+        metricTile("Theory 0.5 + 0.5q", `${conv.theoreticalBaselinePct.toFixed(2)}%`, "Exact expected baseline"),
+        metricTile(
+          "Measured 1,000-round mean",
+          `${conv.measuredBaselinePct.toFixed(2)}%`,
+          `Gap: ${gapSign}${conv.gapBaselinePP.toFixed(3)} pp`,
+        ),
+        metricTile(
+          "After exclusion (theory → mean)",
+          `${conv.theoreticalExcludedPct.toFixed(2)}% → ${conv.measuredExcludedPct.toFixed(2)}%`,
+          `Gap: ${conv.gapExcludedPP >= 0 ? "+" : ""}${conv.gapExcludedPP.toFixed(3)} pp`,
+        ),
+      );
+      els.theoryScopeNote.textContent = `${conv.formulaScope} (${ctx.baselineResult.condition.label}, ${ctx.modeLabel}).`;
+    }
+    if (stageVisible) drawConvergenceChart(els.convergenceCanvas, latestConv);
   }
 
   function updateFlowReadout(ctx) {
@@ -230,61 +238,71 @@ export function createLabPanels(doc, callbacks) {
 
     const pixelSeed = lastContext && lastContext.mode === "synthetic" ? lastContext.pixelSeed : 1;
     const labelRound = lastContext ? lastContext.labelRound : 0;
-    const stressKey = `${datasetMode}|${modelId}|${overlapPercent}|${leakFractionPct}|${labelNoisePct}|${pixelSeed}|${labelRound}`;
-    if (!force && stressKey === lastStressKey) return;
-    lastStressKey = stressKey;
-
-    const pt = runStressTestPoint({
-      datasetMode,
-      pixelSeed,
-      labelRound,
-      leakFractionPct,
-      overlapPercent,
-      labelNoisePct,
-      modelId,
-    });
     const overlaps = overlapPercent === 80 || overlapPercent === 40 || overlapPercent === 0
       ? [80, 40, 0]
       : [80, overlapPercent, 0];
-    const sweep = runLeakageStressSweep({
-      datasetMode,
-      pixelSeed,
-      labelRound,
-      labelNoisePct,
-      modelId,
-      overlaps,
-    });
+    const sweepKey = `${datasetMode}|${modelId}|${overlaps.join(",")}|${labelNoisePct}|${pixelSeed}|${labelRound}`;
+    const pointKey = `${sweepKey}|${overlapPercent}|${leakFractionPct}`;
+    const stageVisible = !lastContext || lastContext.stage === "explore" || lastContext.stage === "all";
 
-    const inflSign = pt.inflationPP >= 0 ? "+" : "";
-    els.stressMetrics.replaceChildren(
-      metricTile(
-        "Leaked sources",
-        `${pt.leakedSourceCount} / ${pt.total}`,
-        `${pt.leakFractionPct}% of test sources`,
-      ),
-      metricTile(
-        "Active accuracy",
-        `${pt.accuracyPct}%`,
-        `${pt.correctCount} / ${pt.total} correct`,
-      ),
-      metricTile(
-        "Unseen control (0% leak)",
-        `${pt.unseenAccuracyPct}%`,
-        pt.noiseCount === 0 ? "Clean training labels" : `Same noise (${pt.noiseCount} train flips)`,
-      ),
-      metricTile(
-        "Leakage inflation",
-        `${inflSign}${pt.inflationPP.toFixed(2)} pp`,
-        pt.sameSourceNeighbourCount !== null
-          ? `${pt.sameSourceNeighbourCount}/${pt.total} same-src neighbours`
-          : pt.sameSourceVoteSharePct !== null
-            ? `Same-src vote share: ${pt.sameSourceVoteSharePct}%`
-            : `Model: ${modelId}`,
-      ),
-    );
-    latestStressSweep = sweep;
+    const sweepChanged = force || sweepKey !== lastStressSweepKey || !latestStressSweep;
+    if (sweepChanged) {
+      lastStressSweepKey = sweepKey;
+      latestStressSweep = runLeakageStressSweep({
+        datasetMode,
+        pixelSeed,
+        labelRound,
+        labelNoisePct,
+        modelId,
+        overlaps,
+      });
+    }
+
+    const pointChanged = force || pointKey !== lastStressPointKey;
+    if (pointChanged) {
+      lastStressPointKey = pointKey;
+      const pt = runStressTestPoint({
+        datasetMode,
+        pixelSeed,
+        labelRound,
+        leakFractionPct,
+        overlapPercent,
+        labelNoisePct,
+        modelId,
+      });
+      const inflSign = pt.inflationPP >= 0 ? "+" : "";
+      els.stressMetrics.replaceChildren(
+        metricTile(
+          "Leaked sources",
+          `${pt.leakedSourceCount} / ${pt.total}`,
+          `${pt.leakFractionPct}% of test sources`,
+        ),
+        metricTile(
+          "Active accuracy",
+          `${pt.accuracyPct}%`,
+          `${pt.correctCount} / ${pt.total} correct`,
+        ),
+        metricTile(
+          "Unseen control (0% leak)",
+          `${pt.unseenAccuracyPct}%`,
+          pt.noiseCount === 0 ? "Clean training labels" : `Same noise (${pt.noiseCount} train flips)`,
+        ),
+        metricTile(
+          "Leakage inflation",
+          `${inflSign}${pt.inflationPP.toFixed(2)} pp`,
+          pt.sameSourceNeighbourCount !== null
+            ? `${pt.sameSourceNeighbourCount}/${pt.total} same-src neighbours`
+            : pt.sameSourceVoteSharePct !== null
+              ? `Same-src vote share: ${pt.sameSourceVoteSharePct}%`
+              : `Model: ${modelId}`,
+        ),
+      );
+    }
+
     latestStressActive = { activeLeakPct: leakFractionPct, activeOverlap: overlapPercent };
-    drawStressTestChart(els.stressCanvas, sweep, latestStressActive);
+    if (latestStressSweep && (sweepChanged || pointChanged || stageVisible)) {
+      drawStressTestChart(els.stressCanvas, latestStressSweep, latestStressActive);
+    }
   }
 
   function scheduleStressRender() {
@@ -417,7 +435,7 @@ export function createLabPanels(doc, callbacks) {
       return;
     }
 
-    const key = `${lastContext.mode}:${lastContext.pixelSeed}:${lastContext.labelRound}:${lastContext.conditionId}`;
+    const key = `${lastContext.mode}:${lastContext.customRev ?? 0}:${lastContext.pixelSeed}:${lastContext.labelRound}:${lastContext.conditionId}`;
     const boot = runSourceBootstrap(lastContext.baselineResult, lastContext.baselineAudit, {
       replicates: 1000,
       seed: 2026,
@@ -540,7 +558,11 @@ export function createLabPanels(doc, callbacks) {
   }
 
   function renderTourBar() {
-    if (tourIndex < 0 || tourIndex >= GUIDED_TOUR_STEPS.length) {
+    const isOpen = tourIndex >= 0 && tourIndex < GUIDED_TOUR_STEPS.length;
+    if (doc.body && doc.body.classList) {
+      doc.body.classList.toggle("has-tour-bar", isOpen);
+    }
+    if (!isOpen) {
       els.guidedTourBar.hidden = true;
       clearTourHighlight();
       return;
@@ -650,7 +672,11 @@ export function createLabPanels(doc, callbacks) {
         return;
     }
     event.preventDefault();
-    setSelectedTile(next);
+    if (typeof callbacks.onSelectTileFromFlow === "function") {
+      callbacks.onSelectTileFromFlow(next);
+    } else {
+      setSelectedTile(next);
+    }
   });
 
   els.toggleLeakageFlowBtn.addEventListener("click", () => {
@@ -729,8 +755,8 @@ export function createLabPanels(doc, callbacks) {
   }
 
   function getLatestBootstrapFor(ctx) {
-    if (ctx.flipTrainIndex !== null) return null;
-    const key = `${ctx.mode}:${ctx.pixelSeed}:${ctx.labelRound}:${ctx.conditionId}`;
+    if (ctx.flipTrainIndex != null) return null;
+    const key = `${ctx.mode}:${ctx.customRev ?? 0}:${ctx.pixelSeed}:${ctx.labelRound}:${ctx.conditionId}`;
     return key === cachedBootstrapKey ? latestBootstrap : null;
   }
 
@@ -777,7 +803,7 @@ export function createLabPanels(doc, callbacks) {
   }
 
   function update(ctx) {
-    const flowKey = `${ctx.mode}:${ctx.pixelSeed}:${ctx.conditionId}`;
+    const flowKey = `${ctx.mode}:${ctx.customRev ?? 0}:${ctx.pixelSeed}:${ctx.conditionId}`;
     if (flowKey !== lastFlowKey) {
       if (flowRafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(flowRafId);
@@ -807,6 +833,9 @@ export function createLabPanels(doc, callbacks) {
           : "Dataset or condition changed — click 'Run 1,000 source bootstraps' to recompute 95% CIs.";
       els.bootstrapMetrics.replaceChildren();
       els.cohortTableWrap.replaceChildren();
+    }
+    if (ctx.stage === "repair" || ctx.stage === "all") {
+      drawBootstrapChart(els.bootstrapCanvas, latestBootstrap);
     }
   }
 

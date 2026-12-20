@@ -596,7 +596,10 @@
         <h2 id="lightboxTitle">Chart detail</h2>
         <button type="button" class="btn btn-small" id="lightboxCloseBtn">Close (Esc)</button>
       </div>
-      <canvas id="lightboxCanvas" width="960" height="440" data-fixed-size="true" class="chart-canvas" role="img" aria-label="Expanded chart detail view"></canvas>
+      <div class="chart-lightbox-scroll">
+        <canvas id="lightboxCanvas" width="960" height="440" data-fixed-size="true" class="chart-canvas" role="img" aria-label="Expanded chart detail view"></canvas>
+      </div>
+      <p class="control-note">Scroll horizontally on narrow screens to inspect full-width detail.</p>
     </div>
   </div>
 
