@@ -24,7 +24,7 @@ Open **[http://localhost:4173/](http://localhost:4173/)** and select **Start gui
 
 1. **Follow a prediction.** In the default synthetic experiment, all 64 test crops find a neighbour from their own source. Select **Remove Leakage** in the flow diagram. In the first round, the score falls from **64/64 to 35/64**. Removing an unrelated row leaves it at 64/64.
 2. **Try zero overlap.** Open [Sentinel-2 at 0% overlap](http://localhost:4173/?mode=satellite&condition=overlap0&view=attribution). Compare the current round with the average over 1,000 rounds. Inspect a tile to see how adjacent crops can have similar colour histograms.
-3. **Compare models.** Select **Run real EuroSAT 10-class experiment**. With 80% overlap, 1-nearest neighbour (1-NN) ranks first. On unseen patches it ranks last among the four learned classifiers.
+3. **Compare models.** Switch to **1. Explore**, then select **Run real EuroSAT 10-class experiment** in the Multi-Model Suite. With 80% overlap, 1-nearest neighbour (1-NN) ranks first. On unseen patches it ranks last among the four learned classifiers.
 4. **Repair a split.** In **Repair & Verify**, select **Load leaky example**. Compare how many rows each strategy moves or removes, then download a repaired CSV.
 
 ## Audit your own split
