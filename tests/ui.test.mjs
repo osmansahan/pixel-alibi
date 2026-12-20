@@ -350,6 +350,8 @@ test("v4 workspace stages, guided tour, 3-model detective challenge and flow lay
   const layout = flowNodeLayout(720, 360);
   assert.equal(layout.trainNodes.length, 128);
   assert.equal(layout.testNodes.length, 64);
+  assert.ok(layout.trainX >= 140, `trainX=${layout.trainX} must clear left-column labels`);
+  assert.ok(layout.width - layout.testX >= 110, "right margin must fit tile callout");
   const t10 = layout.testNodes[10];
   assert.equal(flowHitTestTestTile(t10.x, t10.y, 720, 360), 10);
   assert.equal(flowHitTestTestTile(20, t10.y, 720, 360), -1);

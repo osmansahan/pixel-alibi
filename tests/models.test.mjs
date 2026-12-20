@@ -74,3 +74,22 @@ test("3-fold 192-patch EuroSAT 10-class experiment shows genuine learning, leaka
   assert.notEqual(res.leaderboardReversal.unseenWinner.modelId, "knn1");
   assert.ok(res.perClass.every((c) => c.total > 0));
 });
+
+test("evaluateModelSuite reports honest kNN vote share and subset EuroSAT calls keep class totals", () => {
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const suite = evaluateModelSuite(exp.run("overlap80"), { numClasses: 2, seed: 1 });
+  const k1 = suite.models.find((m) => m.modelId === "knn1");
+  const k5 = suite.models.find((m) => m.modelId === "knn5");
+  assert.equal(k1.sameSourceCount, 64);
+  assert.equal(k1.sameSourceVoteSharePct, 100);
+  assert.equal(k5.sameSourceCount, null);
+  assert.equal(k5.sameSourceVoteSharePct, 20);
+
+  const sub = runRealLandCoverExperiment({
+    conditions: ["overlap0", "unseen"],
+    modelIds: ["knn5", "logreg"],
+  });
+  const totalClassPatches = sub.perClass.reduce((sum, c) => sum + c.total, 0);
+  assert.equal(totalClassPatches, 192);
+  assert.ok(sub.perClass.every((c) => c.total > 0));
+});

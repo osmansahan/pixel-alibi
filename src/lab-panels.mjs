@@ -112,6 +112,7 @@ export function createLabPanels(doc, callbacks) {
   let flowExcluded = false;
   let flowProgress = 0;
   let flowRafId = null;
+  let lastFlowKey = "";
   let tourIndex = -1;
   let stressRafPending = false;
   let lastStressKey = "";
@@ -167,9 +168,11 @@ export function createLabPanels(doc, callbacks) {
     const pctExcl = Math.round((aud.excludedCorrect / aud.total) * 10000) / 100;
     els.toggleLeakageFlowBtn.textContent = flowExcluded ? "Restore Baseline" : "Remove Leakage";
     els.toggleLeakageFlowBtn.setAttribute("aria-pressed", String(flowExcluded));
+    const flipNote =
+      ctx.flipTrainIndex !== null ? " · Clean baseline shown (active flip ignored)." : "";
     els.flowScoreReadout.textContent = flowExcluded
-      ? `Leakage removed: ${pctExcl}% (${aud.excludedCorrect}/${aud.total}) · ${aud.changedCount} prediction(s) flipped vs baseline ${pctBase}%.`
-      : `Baseline: ${pctBase}% (${aud.baselineCorrect}/${aud.total}) · ${ctx.baselineResult.sameSourceCount}/${aud.total} same-source connections.`;
+      ? `Leakage removed: ${pctExcl}% (${aud.excludedCorrect}/${aud.total}) · ${aud.changedCount} prediction(s) flipped vs baseline ${pctBase}%.${flipNote}`
+      : `Baseline: ${pctBase}% (${aud.baselineCorrect}/${aud.total}) · ${ctx.baselineResult.sameSourceCount}/${aud.total} same-source connections.${flipNote}`;
   }
 
   function drawFlowFrame(ctx) {
@@ -260,14 +263,16 @@ export function createLabPanels(doc, callbacks) {
       metricTile(
         "Unseen control (0% leak)",
         `${pt.unseenAccuracyPct}%`,
-        `Same noise (${pt.noiseCount} train flips)`,
+        pt.noiseCount === 0 ? "Clean training labels" : `Same noise (${pt.noiseCount} train flips)`,
       ),
       metricTile(
         "Leakage inflation",
         `${inflSign}${pt.inflationPP.toFixed(2)} pp`,
-        pt.sameSourceNeighbourCount === null
-          ? `Model: ${modelId}`
-          : `${pt.sameSourceNeighbourCount}/${pt.total} same-src neighbours`,
+        pt.sameSourceNeighbourCount !== null
+          ? `${pt.sameSourceNeighbourCount}/${pt.total} same-src neighbours`
+          : pt.sameSourceVoteSharePct !== null
+            ? `Same-src vote share: ${pt.sameSourceVoteSharePct}%`
+            : `Model: ${modelId}`,
       ),
     );
     drawStressTestChart(els.stressCanvas, sweep, {
@@ -300,7 +305,7 @@ export function createLabPanels(doc, callbacks) {
     const table = el("table", "live-table");
     const thead = el("thead");
     const hr = el("tr");
-    for (const h of ["Model", "Active condition", "Unseen control", "Leakage inflation (pp)", "Same-src / 64"]) {
+    for (const h of ["Model", "Active condition", "Unseen control", "Leakage inflation (pp)", "Same-src / vote share"]) {
       hr.append(el("th", "", h));
     }
     thead.append(hr);
@@ -308,12 +313,18 @@ export function createLabPanels(doc, callbacks) {
     for (const m of suite.models) {
       const tr = el("tr");
       const sign = m.inflationPP >= 0 ? "+" : "";
+      const sameText =
+        m.sameSourceCount !== null
+          ? `${m.sameSourceCount}/${m.total}`
+          : m.sameSourceVoteSharePct !== null
+            ? `${m.sameSourceVoteSharePct}% of votes`
+            : "—";
       tr.append(
         el("td", "", m.label),
         el("td", "", `${m.accuracyPct}% (${m.correctCount}/${m.total})`),
         el("td", "", `${m.unseenAccuracyPct}%`),
         el("td", "", `${sign}${m.inflationPP.toFixed(2)}`),
-        el("td", "", m.sameSourceCount === null ? "—" : String(m.sameSourceCount)),
+        el("td", "", sameText),
       );
       tbody.append(tr);
     }
@@ -525,6 +536,21 @@ export function createLabPanels(doc, callbacks) {
     if (idx >= 0 && idx < GUIDED_TOUR_STEPS.length) {
       const step = GUIDED_TOUR_STEPS[idx];
       callbacks.onApplyTourStep(step);
+      if (step.id === "real-class") {
+        renderRealLandCover();
+      }
+      const targetId =
+        step.id === "flow"
+          ? "flowCard"
+          : step.id === "satellite0"
+            ? "theoryCard"
+            : step.id === "real-class"
+              ? "multiModelCard"
+              : "splitRepairSection";
+      const targetEl = $(targetId);
+      if (targetEl && typeof targetEl.scrollIntoView === "function") {
+        targetEl.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
     }
     renderTourBar();
   }
@@ -650,7 +676,23 @@ export function createLabPanels(doc, callbacks) {
     return key === cachedBootstrapKey ? latestBootstrap : null;
   }
 
+  function setSelectedTile(index) {
+    if (!lastContext) return;
+    lastContext = { ...lastContext, selectedTest: index };
+    drawFlowFrame(lastContext);
+  }
+
   function update(ctx) {
+    const flowKey = `${ctx.mode}:${ctx.pixelSeed}:${ctx.conditionId}`;
+    if (flowKey !== lastFlowKey) {
+      if (flowRafId !== null && typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(flowRafId);
+        flowRafId = null;
+      }
+      flowExcluded = false;
+      flowProgress = 0;
+      lastFlowKey = flowKey;
+    }
     lastContext = ctx;
     renderWorkspaceStage(ctx.stage);
     renderTheory(ctx);
@@ -674,6 +716,7 @@ export function createLabPanels(doc, callbacks) {
 
   return {
     update,
+    setSelectedTile,
     markDetectiveStep,
     resetDetective,
     getLatestBootstrapFor,

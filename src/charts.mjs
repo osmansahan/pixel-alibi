@@ -499,23 +499,23 @@ export function drawConvergenceChart(canvas, conv) {
     ctx.fill();
   }
 
-  // Top legend.
-  ctx.font = "11px system-ui, sans-serif";
+  // Top legend (compact so all 4 labels fit comfortably inside 720 px).
+  ctx.font = "10.5px system-ui, sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   const items = [
-    ["#1757a8", `Measured baseline (${conv.measuredBaselinePct}%)`],
+    ["#1757a8", `Baseline (${conv.measuredBaselinePct}%)`],
     ["#d95f06", `Theory 0.5+0.5q (${conv.theoreticalBaselinePct.toFixed(2)}%)`],
-    ["#6d28d9", `Measured excluded (${conv.measuredExcludedPct}%)`],
-    ["#7c3aed", "Theory excluded (50%)"],
+    ["#6d28d9", `Excluded (${conv.measuredExcludedPct}%)`],
+    ["#7c3aed", "Theory 50%"],
   ];
   let lx = pad.left;
   for (const [color, text] of items) {
     ctx.fillStyle = color;
-    ctx.fillRect(lx, 10, 10, 10);
+    ctx.fillRect(lx, 10, 9, 9);
     ctx.fillStyle = "#18222e";
-    ctx.fillText(text, lx + 14, 15);
-    lx += ctx.measureText(text).width + 26;
+    ctx.fillText(text, lx + 13, 15);
+    lx += ctx.measureText(text).width + 29;
   }
 }
 
@@ -533,22 +533,22 @@ export function drawLeakageFlow(canvas, result, audit, { progress = 0, selectedT
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, layout.width, layout.height);
 
-  // Subtle background bands.
+  // Subtle background bands strictly left of the training nodes.
   ctx.fillStyle = "#f4f7fb";
-  ctx.fillRect(8, layout.topY - 8, layout.trainX + 6, layout.splitY - layout.topY + 4);
+  ctx.fillRect(8, layout.topY - 8, layout.trainX - 16, layout.splitY - layout.topY + 4);
   ctx.fillStyle = "#fff5e8";
-  ctx.fillRect(8, layout.splitY + 4, layout.trainX + 6, layout.bottomY - layout.splitY + 6);
+  ctx.fillRect(8, layout.splitY + 4, layout.trainX - 16, layout.bottomY - layout.splitY + 6);
 
-  // Column headers & labels.
-  ctx.font = "bold 11px system-ui, sans-serif";
+  // Column headers & labels (sized to clear trainX cleanly).
+  ctx.font = "bold 10.5px system-ui, sans-serif";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#334155";
   ctx.textAlign = "left";
   ctx.fillText("TRAINING SET (128)", 12, 16);
-  ctx.fillText("Fixed other (#1–64)", 14, layout.topY + 12);
+  ctx.fillText("Fixed (#1–64)", 14, layout.topY + 12);
   ctx.fillStyle = "#9a4200";
   ctx.fillText(
-    result.conditionId === "unseen" ? "Unseen sources (#65–128)" : "Paired sources (#65–128)",
+    result.conditionId === "unseen" ? "Unseen (#65–128)" : "Paired (#65–128)",
     14,
     layout.splitY + 18,
   );
@@ -855,8 +855,13 @@ export function drawBootstrapChart(canvas, boot) {
   ctx.font = "11px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  for (const v of [lo, 0, boot.dropPP.mean, hi]) {
-    ctx.fillText(`${v.toFixed(1)} pp`, xFor(v), plotB + 7);
+  // Deduplicate and space X ticks so 0.0 pp / mean / bounds never overlap.
+  const placedXs = [];
+  for (const v of [0, boot.dropPP.mean, lo, hi]) {
+    const x = xFor(v);
+    if (placedXs.some((px) => Math.abs(px - x) < 48)) continue;
+    placedXs.push(x);
+    ctx.fillText(`${v.toFixed(1)} pp`, x, plotB + 7);
   }
   ctx.fillStyle = "#5d6b78";
   ctx.fillText("Bootstrap accuracy drop after same-source exclusion (percentage points)", pad.left + plotW / 2, plotB + 24);

@@ -196,18 +196,33 @@ function evaluateSplit(split, modelId, numClasses, seed) {
     if (pred.predictions[i] === split.test[i].label) correctCount += 1;
   }
   let sameSourceNeighbourCount = null;
+  let sameSourceVoteSharePct = null;
   if (pred.neighbours) {
     let sc = 0;
     for (let i = 0; i < pred.neighbours.length; i++) {
       if (split.train[pred.neighbours[i]].sourceId === split.test[i].sourceId) sc += 1;
     }
     sameSourceNeighbourCount = sc;
+    sameSourceVoteSharePct = round2((sc / split.test.length) * 100);
+  } else if (pred.topKNeighbours) {
+    let sameVotes = 0;
+    let totalVotes = 0;
+    for (let i = 0; i < pred.topKNeighbours.length; i++) {
+      const testSrc = split.test[i].sourceId;
+      const list = pred.topKNeighbours[i];
+      for (let m = 0; m < list.length; m++) {
+        totalVotes += 1;
+        if (split.train[list[m]].sourceId === testSrc) sameVotes += 1;
+      }
+    }
+    sameSourceVoteSharePct = round2((sameVotes / totalVotes) * 100);
   }
   return {
     correctCount,
     total: split.test.length,
     accuracyPct: round2((correctCount / split.test.length) * 100),
     sameSourceNeighbourCount,
+    sameSourceVoteSharePct,
   };
 }
 
@@ -263,6 +278,7 @@ export function runStressTestPoint({
     total: active.total,
     accuracyPct: active.accuracyPct,
     sameSourceNeighbourCount: active.sameSourceNeighbourCount,
+    sameSourceVoteSharePct: active.sameSourceVoteSharePct,
     unseenAccuracyPct: unseen.accuracyPct,
     inflationPP: round2(active.accuracyPct - unseen.accuracyPct),
   });

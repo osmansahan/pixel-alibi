@@ -207,6 +207,9 @@ export function buildEvidence(
   if (result.flipTrainIndex !== null && audit !== null) {
     throw new EvidenceError("audit", "audit cannot be attached to a flipped run");
   }
+  if (result.flipTrainIndex !== null && stats !== null) {
+    throw new EvidenceError("stats", "stats cannot be attached to a flipped run");
+  }
 
   const payload = {
     schemaVersion: version,
@@ -418,8 +421,13 @@ export function validateEvidence(ev) {
     if (typeof ev.datasetDigest !== "string" || !/^[0-9a-f]{8}$/.test(ev.datasetDigest)) {
       fail("datasetDigest", "datasetDigest must be an 8-character lowercase hex string");
     }
-    if (typeof ev.quantizer !== "string" || ev.quantizer.length === 0) {
-      fail("quantizer", "quantizer must be a non-empty string");
+    const expectedQuantizer =
+      ev.datasetMode === "synthetic" ? V3_SYNTHETIC_QUANTIZER : REAL_SATELLITE_META.quantizer;
+    if (typeof ev.quantizer !== "string" || ev.quantizer !== expectedQuantizer) {
+      fail(
+        "quantizer",
+        `quantizer ${JSON.stringify(ev.quantizer)} does not match ${JSON.stringify(expectedQuantizer)}`,
+      );
     }
     if (!V3_LABEL_MODES.includes(ev.labelMode)) {
       fail("labelMode", `unsupported labelMode: ${JSON.stringify(ev.labelMode)}`);
@@ -432,6 +440,9 @@ export function validateEvidence(ev) {
     }
     if (!Object.prototype.hasOwnProperty.call(ev, "stats")) {
       fail("stats", "stats must be present in schemaVersion 3 (an object or null)");
+    }
+    if (ev.flippedTrainIndex !== null && ev.stats !== null) {
+      fail("stats", "stats must be null when a training label was flipped");
     }
     validateV3Stats(ev.stats);
     maxLabel = ev.labelMode === "eurosat-landcover" ? 9 : 1;
@@ -620,17 +631,17 @@ export function replayEvidence(ev, { customSources = null } = {}) {
         result = experiment.run(ev.conditionId, { flipTrainIndex: ev.flippedTrainIndex });
       }
     } else if (ev.datasetMode === "custom") {
-      const recomputedFingerprint = fingerprintOf(ev);
-      if (recomputedFingerprint !== ev.fingerprint) {
-        return {
-          ok: false,
-          field: "fingerprint",
-          stored: ev.fingerprint,
-          recomputed: recomputedFingerprint,
-          message: "fingerprint does not match the file contents",
-        };
-      }
       if (!customSources) {
+        const recomputedFingerprint = fingerprintOf(ev);
+        if (recomputedFingerprint !== ev.fingerprint) {
+          return {
+            ok: false,
+            field: "fingerprint",
+            stored: ev.fingerprint,
+            recomputed: recomputedFingerprint,
+            message: "fingerprint does not match the file contents",
+          };
+        }
         return {
           ok: false,
           field: "customSources",

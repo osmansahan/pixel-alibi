@@ -80,7 +80,8 @@ function normalizeHistograms(hists) {
 export function predictKnn(trainHists, trainLabels, queryHists, { k = 5, numClasses = 2 } = {}) {
   const effK = Math.max(1, Math.min(k, trainHists.length));
   const preds = new Array(queryHists.length);
-  const neighbours = new Array(queryHists.length);
+  const neighbours = effK === 1 ? new Array(queryHists.length) : null;
+  const topKNeighbours = new Array(queryHists.length);
   const votes = new Int32Array(numClasses);
   const ranked = new Array(trainHists.length);
 
@@ -90,12 +91,16 @@ export function predictKnn(trainHists, trainLabels, queryHists, { k = 5, numClas
       ranked[j] = { index: j, dist: squaredDistance(q, trainHists[j]) };
     }
     ranked.sort((a, b) => a.dist - b.dist || a.index - b.index);
-    neighbours[i] = ranked[0].index;
+    if (neighbours) neighbours[i] = ranked[0].index;
 
     votes.fill(0);
+    const chosen = new Array(effK);
     for (let m = 0; m < effK; m++) {
-      votes[trainLabels[ranked[m].index]] += 1;
+      const idx = ranked[m].index;
+      chosen[m] = idx;
+      votes[trainLabels[idx]] += 1;
     }
+    topKNeighbours[i] = Object.freeze(chosen);
     let bestClass = 0;
     let bestVotes = votes[0];
     for (let c = 1; c < numClasses; c++) {
@@ -109,7 +114,8 @@ export function predictKnn(trainHists, trainLabels, queryHists, { k = 5, numClas
 
   return Object.freeze({
     predictions: Object.freeze(preds),
-    neighbours: Object.freeze(neighbours),
+    neighbours: neighbours ? Object.freeze(neighbours) : null,
+    topKNeighbours: Object.freeze(topKNeighbours),
   });
 }
 
@@ -360,6 +366,7 @@ export function predictWithModel(
     numClasses,
     predictions: out.predictions,
     neighbours: out.neighbours,
+    topKNeighbours: out.topKNeighbours ?? null,
   });
 }
 
@@ -406,12 +413,26 @@ export function evaluateModelSuite(
     const correctCount = scorePredictions(pred.predictions, splitResult.test);
     const accuracyPct = roundPct(correctCount, total);
     let sameSourceCount = null;
+    let sameSourceVoteSharePct = null;
     if (pred.neighbours) {
       let sc = 0;
       for (let i = 0; i < pred.neighbours.length; i++) {
         if (splitResult.train[pred.neighbours[i]].sourceId === splitResult.test[i].sourceId) sc += 1;
       }
       sameSourceCount = sc;
+      sameSourceVoteSharePct = roundPct(sc, total);
+    } else if (pred.topKNeighbours) {
+      let sameVotes = 0;
+      let totalVotes = 0;
+      for (let i = 0; i < pred.topKNeighbours.length; i++) {
+        const testSrc = splitResult.test[i].sourceId;
+        const list = pred.topKNeighbours[i];
+        for (let m = 0; m < list.length; m++) {
+          totalVotes += 1;
+          if (splitResult.train[list[m]].sourceId === testSrc) sameVotes += 1;
+        }
+      }
+      sameSourceVoteSharePct = roundPct(sameVotes, totalVotes);
     }
 
     let unseenCorrectCount = null;
@@ -435,6 +456,7 @@ export function evaluateModelSuite(
       total,
       accuracyPct,
       sameSourceCount,
+      sameSourceVoteSharePct,
       unseenCorrectCount,
       unseenAccuracyPct,
       inflationPP,
@@ -492,6 +514,10 @@ export function runRealLandCoverExperiment({
     knn5Overlap80: 0,
     knn5Unseen: 0,
   }));
+  // Each of the 192 patches serves as a test item exactly once across the 3 folds.
+  for (let i = 0; i < sources.length; i++) {
+    perClassTotals[sources[i].label].total += 1;
+  }
 
   for (const condId of uniqueConds) {
     const cond = conditionById(condId);
@@ -527,7 +553,6 @@ export function runRealLandCoverExperiment({
         if (condId === "overlap80" || condId === "unseen") {
           for (let i = 0; i < split.test.length; i++) {
             const cls = split.test[i].label;
-            if (modelId === "knn1" && condId === "overlap80") perClassTotals[cls].total += 1;
             if (pred.predictions[i] === cls) {
               if (modelId === "knn1" && condId === "overlap80") perClassTotals[cls].knn1Overlap80 += 1;
               if (modelId === "knn1" && condId === "unseen") perClassTotals[cls].knn1Unseen += 1;

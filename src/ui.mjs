@@ -699,8 +699,8 @@ export function buildDetectiveChallengeModel({
  * bottom half: paired/unseen sources #65..128), right side = 64 test tiles.
  */
 export function flowNodeLayout(width = 720, height = 360) {
-  const trainX = 112;
-  const testX = width - 112;
+  const trainX = 146;
+  const testX = width - 118;
   const topY = 38;
   const bottomY = height - 30;
   const gap = 16;

@@ -449,4 +449,49 @@ test("schema v3 supports synthetic, satellite coin-flip, satellite 10-class and 
   assert.equal(fileOut.ok, true, JSON.stringify(fileOut));
   assert.equal(fileOut.summary.datasetMode, "satellite");
   assert.ok(fileOut.summary.statsSummary);
+
+  // 6. Audit regression: flipped V3 rejects non-null stats cleanly (no RangeError crash)
+  const trial = synthExp.flipTrial("overlap40", 0);
+  const badStatsObj = { bootstrapReplicates: 200, bootstrapSeed: 2026, dropCiLowPP: 0, dropCiHighPP: 10 };
+  assert.throws(
+    () =>
+      buildEvidence(synthExp, trial.after, {
+        forecast: trial.forecast,
+        actualChanged: trial.actualChanged,
+        schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
+        datasetMode: "synthetic",
+        stats: badStatsObj,
+      }),
+    (err) => err instanceof EvidenceError && err.field === "stats",
+  );
+  const flippedV3 = clone(
+    buildEvidence(synthExp, trial.after, {
+      forecast: trial.forecast,
+      actualChanged: trial.actualChanged,
+      schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
+      datasetMode: "synthetic",
+    }),
+  );
+  flippedV3.stats = badStatsObj;
+  assert.throws(
+    () => validateEvidence(flippedV3),
+    (err) => err instanceof EvidenceError && err.field === "stats",
+  );
+  assert.equal(replayEvidence(flippedV3).field, "stats");
+
+  // 7. Audit regression: tampered quantizer rejected strictly by field name
+  const badQuant = clone(v3Sat);
+  badQuant.quantizer = "fake-quantizer";
+  assert.throws(
+    () => validateEvidence(badQuant),
+    (err) => err instanceof EvidenceError && err.field === "quantizer",
+  );
+
+  // 8. Audit regression: custom-image V3 tamper with local image reports exact tampered field & index
+  const tamperedCustom = clone(v3Custom);
+  tamperedCustom.audit.excludedNeighbours[0] = (tamperedCustom.audit.excludedNeighbours[0] + 1) % 128;
+  const tcOut = replayEvidence(tamperedCustom, { customSources: customA });
+  assert.equal(tcOut.ok, false);
+  assert.equal(tcOut.field, "audit.excludedNeighbours");
+  assert.equal(tcOut.index, 0);
 });

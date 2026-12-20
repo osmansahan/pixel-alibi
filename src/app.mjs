@@ -1017,6 +1017,7 @@ function selectTest(index, { focus = false } = {}) {
   updateSelectionClasses();
   renderInspector();
   highlightAffected();
+  labPanels.setSelectedTile(index);
   syncUrl();
   if (focus) {
     const tile = els.testGrid.querySelector(`.tile[data-index="${index}"]`);
@@ -1062,7 +1063,7 @@ function loadExperiment({
   state.mode = mode === "satellite" ? "satellite" : "synthetic";
   experiment =
     state.mode === "satellite"
-      ? createRealSatelliteExperiment({ labelSeed: 1, labelRound })
+      ? createRealSatelliteExperiment({ labelSeed: pixelSeed, labelRound })
       : createExperiment({ pixelSeed, labelRound });
   state.conditionId = conditionId;
   state.selectedTest = selectedTest;
@@ -1103,7 +1104,7 @@ function syncUrl() {
   if (typeof window === "undefined" || !window.history || !window.location) return;
   const query = buildQuery({
     mode: state.mode,
-    pixelSeed: state.mode === "synthetic" ? experiment.pixelSeed : 1,
+    pixelSeed: experiment.pixelSeed,
     labelRound: experiment.labelRound,
     conditionId: state.conditionId,
     selectedTest: state.selectedTest,
@@ -1671,7 +1672,7 @@ function currentEvidenceObject() {
     schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
     datasetMode: state.mode,
     labelMode: "coin-flip",
-    stats,
+    stats: state.flipTrainIndex === null ? stats : null,
   });
 }
 

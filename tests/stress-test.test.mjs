@@ -104,4 +104,14 @@ test("stress test point and sweep scale cleanly across synthetic, satellite and 
   });
   assert.equal(realPt.numClasses, 10);
   assert.ok(realPt.inflationPP > 30);
+
+  const k5Pt = runStressTestPoint({
+    datasetMode: "synthetic",
+    pixelSeed: 1,
+    leakFractionPct: 100,
+    overlapPercent: 80,
+    modelId: "knn5",
+  });
+  assert.equal(k5Pt.sameSourceNeighbourCount, null);
+  assert.equal(k5Pt.sameSourceVoteSharePct, 20);
 });
