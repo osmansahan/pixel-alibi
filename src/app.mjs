@@ -216,6 +216,11 @@ let experiment = createExperiment({ pixelSeed: 1, labelRound: 0 });
 let customSources = null;
 let customImageName = null;
 let customImageRev = 0;
+let customImageLoadToken = 0;
+let importFileToken = 0;
+let splitAuditToken = 0;
+let batchRunToken = 0;
+const CUSTOM_IMAGE_MAX_BYTES = 25 * 1024 * 1024;
 let baselineResult = null;
 let baselineAudit = null;
 let currentResult = null;
@@ -319,6 +324,18 @@ function factRowNode(label, valueNodes) {
   return row;
 }
 
+function isCustomEmpty() {
+  return state.mode === "custom" && !customSources;
+}
+
+function clearCanvasToWhite(canvas) {
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
 function renderModeChrome() {
   els.labModeTabs.querySelectorAll("button").forEach((btn) => {
     btn.setAttribute("aria-pressed", String(btn.dataset.mode === state.mode));
@@ -337,6 +354,25 @@ function renderModeChrome() {
   const emptyCustom = isCustom && !customSources;
   els.exportBtn.disabled = emptyCustom;
   els.tamperDemoBtn.disabled = emptyCustom;
+  els.redrawBtn.disabled = emptyCustom;
+  els.runRandBtn.disabled = emptyCustom;
+  els.openAttributionBtn.disabled = emptyCustom;
+  els.toggleAltCropBtn.disabled = emptyCustom;
+  els.flipPreviewBtn.disabled = emptyCustom;
+  els.flipUnusedBtn.disabled = emptyCustom;
+  els.flipRowInput.disabled = emptyCustom;
+  const flipRowSubmit = els.flipRowForm.querySelector('button[type="submit"]');
+  if (flipRowSubmit) flipRowSubmit.disabled = emptyCustom;
+  els.gotoInput.disabled = emptyCustom;
+  const gotoSubmit = els.gotoForm.querySelector('button[type="submit"]');
+  if (gotoSubmit) gotoSubmit.disabled = emptyCustom;
+  els.resetChallengeBtn.disabled = emptyCustom;
+  els.conditionTabs.querySelectorAll("button").forEach((btn) => {
+    btn.disabled = emptyCustom;
+  });
+  els.gridViewTabs.querySelectorAll("button").forEach((btn) => {
+    btn.disabled = emptyCustom;
+  });
   els.evidenceModeNote.hidden = !isCustom;
   els.evidenceModeNote.textContent = isCustom
     ? "Custom-image Evidence V3 stores only a pixel digest (never your private photo bytes). Re-select the same local image when verifying."
@@ -859,6 +895,14 @@ function buildCompareBars() {
 
 function renderRandomization({ forceDraw = false } = {}) {
   const stageVisible = state.stage === "repair" || state.stage === "all";
+  if (isCustomEmpty()) {
+    els.randSummary.textContent =
+      "Upload a photo above to run 1,000 fresh coin-flip label rounds on your own image.";
+    if (forceDraw || stageVisible) {
+      drawRandomizationChart(els.randCanvas, null, "Upload a photo above to plot label randomization.");
+    }
+    return;
+  }
   if (!state.randActive || !baselineResult || !baselineAudit) {
     if (forceDraw || stageVisible) {
       drawRandomizationChart(els.randCanvas, null);
@@ -931,7 +975,101 @@ function renderBatchTable(summary) {
   els.batchTableWrap.hidden = false;
 }
 
+function renderEmptyCustomView() {
+  baselineResult = null;
+  baselineAudit = null;
+  currentResult = null;
+
+  renderModeChrome();
+  renderRealVsSynth();
+
+  els.heroScoreLine.textContent = "Upload a photo to run.";
+  els.heroQuestion.textContent =
+    "Choose or drop a PNG, JPG, or WebP image above — processed 100% locally in your browser.";
+  els.statAccuracy.textContent = "—";
+  els.statCorrect.textContent = "Waiting for an uploaded image";
+  els.statSameSource.textContent = "—";
+  els.statExcluded.textContent = "—";
+  els.statExcludedDetail.textContent = "Upload a photo to run same-source exclusion";
+  els.statExpected.textContent = "—";
+  els.statExpectedDetail.textContent = "Expected (0.5 + 0.5q):";
+  els.statState.textContent = "Awaiting image";
+  els.statMeta.textContent = "Custom image mode · no photo loaded yet";
+  els.statNotice.hidden = true;
+  els.statNotice.textContent = "";
+
+  els.auditFlipNote.hidden = true;
+  els.auditFlipNote.textContent = "";
+  els.auditBars.replaceChildren(
+    el("p", "control-note", "Upload a photo above to run the counterfactual leakage audit on your own image."),
+  );
+  els.auditSummary.textContent = "No custom image loaded yet.";
+  els.inspectAffectedBtn.disabled = true;
+  els.inspectAffectedBtn.textContent = "Inspect affected predictions";
+
+  els.labelRoundNote.textContent = "Upload a photo above to run coin-flip label rounds on your own image.";
+  els.conditionNote.textContent = "Conditions unlock as soon as you load a local PNG, JPG, or WebP photo.";
+  els.compareBars.replaceChildren(
+    el("p", "control-note", "Upload a photo above to compare overlap conditions on your own image."),
+  );
+  els.testGrid.replaceChildren(
+    el("p", "control-note", "Upload a photo above to populate the 64 locked test tiles."),
+  );
+
+  els.inspectorTitle.textContent = "Upload a photo above to inspect tiles";
+  clearCanvasToWhite(els.testCanvas);
+  clearCanvasToWhite(els.trainCanvas);
+  clearCanvasToWhite(els.sourceCanvas);
+  clearCanvasToWhite(els.histCanvas);
+  els.testCaption.textContent = "";
+  els.trainCaption.textContent = "";
+  els.sourceCaption.textContent = "No custom image loaded yet.";
+  els.histCaption.textContent = "Upload a photo above to compare 64-bin colour histograms.";
+  els.tileAuditList.replaceChildren();
+  els.altCropPanel.hidden = true;
+  els.whyText.textContent =
+    "Upload a PNG, JPG, or WebP photo above to slice it into 192 regional strips and measure same-source leakage.";
+  els.flipClearedNote.hidden = true;
+  els.flipPreviewArea.hidden = false;
+  els.flipResult.hidden = true;
+  els.flipForecast.hidden = true;
+
+  if (latestBatchSummary && !batchRunning) {
+    els.batchStatus.textContent =
+      `Showing 100-seed synthetic results from label round ${latestBatchRound + 1} — active view is custom (no photo loaded yet). Re-run in Synthetic Lab to update.`;
+  }
+
+  labPanels.update({
+    customEmpty: true,
+    mode: "custom",
+    modeLabel: "Custom image",
+    customRev: customImageRev,
+    stage: state.stage,
+    conditionId: state.conditionId,
+    pixelSeed: 1,
+    labelRound: 0,
+    selectedTest: 0,
+    flipTrainIndex: null,
+    challengeChoice: null,
+    baselineResult: null,
+    baselineAudit: null,
+    overlap80Result: null,
+    overlap40Result: null,
+    overlap0Result: null,
+    unseenResult: null,
+  });
+  renderRandomization();
+  if (state.stage === "repair" || state.stage === "all") {
+    drawAuditChart(els.auditChartCanvas, latestBatchSummary);
+  }
+  syncUrl();
+}
+
 function renderAll() {
+  if (isCustomEmpty()) {
+    renderEmptyCustomView();
+    return;
+  }
   const activeConditionInBars =
     typeof document !== "undefined" && els.compareBars.contains(document.activeElement);
   baselineResult = getCachedBaseline(state.conditionId);
@@ -1016,6 +1154,9 @@ function setStage(nextStage) {
 
 function switchMode(nextMode) {
   if (nextMode !== "synthetic" && nextMode !== "satellite" && nextMode !== "custom") return;
+  customImageLoadToken += 1;
+  importFileToken += 1;
+  labPanels.closeTour();
   state.mode = nextMode;
   clearFlipState();
   clearSeedError();
@@ -1033,17 +1174,13 @@ function switchMode(nextMode) {
         labelRound: 0,
         datasetId: "custom",
       });
-    } else {
-      // Keep the UI populated cleanly while prompting the user for an image.
-      renderModeChrome();
-      syncUrl();
-      return;
     }
   }
   renderAll();
 }
 
 function selectTest(index, { focus = false } = {}) {
+  if (isCustomEmpty()) return;
   if (!Number.isInteger(index) || index < 0 || index > 63) return;
   state.selectedTest = index;
   state.pendingForecast = null;
@@ -1060,12 +1197,14 @@ function selectTest(index, { focus = false } = {}) {
 }
 
 function setGridView(view) {
+  if (isCustomEmpty()) return;
   if (view !== "accuracy" && view !== "attribution") return;
   state.gridView = view;
   renderAll();
 }
 
 function setCondition(conditionId) {
+  if (isCustomEmpty()) return;
   if (conditionId === state.conditionId && state.flipTrainIndex === null) {
     renderAll();
     return;
@@ -1094,6 +1233,8 @@ function loadExperiment({
   flipTrainIndex = null,
   view = state.gridView,
 } = {}) {
+  customImageLoadToken += 1;
+  importFileToken += 1;
   state.mode = mode === "satellite" ? "satellite" : "synthetic";
   experiment =
     state.mode === "satellite"
@@ -1113,6 +1254,7 @@ function loadExperiment({
 }
 
 function applyPreset(preset) {
+  labPanels.closeTour();
   let flipTrainIndex = preset.flipTrainIndex ?? null;
   if (preset.flipUnused) {
     const tempExp =
@@ -1182,10 +1324,18 @@ els.labModeTabs.querySelectorAll("button").forEach((btn) => {
 
 async function handleCustomImageFile(file) {
   if (!file) return;
-  if (!/^image\/(png|jpeg|webp)$/i.test(file.type)) {
+  const hasSupportedType =
+    /^image\/(png|jpeg|webp)$/i.test(file.type || "") ||
+    (!file.type && /\.(png|jpe?g|webp)$/i.test(file.name || ""));
+  if (!hasSupportedType) {
     els.customImageStatus.textContent = "Unsupported file type. Use PNG, JPG or WebP.";
     return;
   }
+  if (typeof file.size === "number" && file.size > CUSTOM_IMAGE_MAX_BYTES) {
+    els.customImageStatus.textContent = `Image is ${(file.size / (1024 * 1024)).toFixed(1)} MB, exceeding the 25 MB browser limit.`;
+    return;
+  }
+  const token = ++customImageLoadToken;
   const url = URL.createObjectURL(file);
   try {
     const img = await new Promise((resolve, reject) => {
@@ -1194,6 +1344,10 @@ async function handleCustomImageFile(file) {
       node.onerror = () => reject(new Error("Could not decode image."));
       node.src = url;
     });
+    if (token !== customImageLoadToken) return;
+    if (!img.width || !img.height || img.width <= 0 || img.height <= 0) {
+      throw new Error("Image has invalid dimensions.");
+    }
     const maxDim = 960;
     const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
     const w = Math.max(1, Math.round(img.width * scale));
@@ -1205,7 +1359,9 @@ async function handleCustomImageFile(file) {
     if (!ctx) throw new Error("Canvas 2D context unavailable.");
     ctx.drawImage(img, 0, 0, w, h);
     const rgba = ctx.getImageData(0, 0, w, h).data;
-    customSources = sliceSingleImageIntoSources(rgba, w, h);
+    const sliced = sliceSingleImageIntoSources(rgba, w, h);
+    if (token !== customImageLoadToken) return;
+    customSources = sliced;
     customImageRev += 1;
     customImageName = file.name;
     state.mode = "custom";
@@ -1219,6 +1375,7 @@ async function handleCustomImageFile(file) {
     els.customImageStatus.textContent = `Loaded "${file.name}" (${img.width}×${img.height} px → 192 regional strips).`;
     renderAll();
   } catch (err) {
+    if (token !== customImageLoadToken) return;
     els.customImageStatus.textContent = `Image error: ${err.message}`;
   } finally {
     URL.revokeObjectURL(url);
@@ -1247,6 +1404,7 @@ els.customImageDropZone.addEventListener("drop", (e) => {
 
 // ---- Blind / 3-Model Detective Challenge ---------------------------------
 function setChallengeChoice(choice) {
+  if (isCustomEmpty()) return;
   state.challengeChoice = choice;
   renderAll();
 }
@@ -1255,22 +1413,26 @@ els.trustModelBBtn.addEventListener("click", () => setChallengeChoice("B"));
 els.trustModelCBtn.addEventListener("click", () => setChallengeChoice("C"));
 els.trustNeitherBtn.addEventListener("click", () => setChallengeChoice("neither"));
 els.resetChallengeBtn.addEventListener("click", () => {
+  if (isCustomEmpty()) return;
   labPanels.resetDetective();
   setChallengeChoice(null);
 });
 els.inspectModelABtn.addEventListener("click", () => {
+  if (isCustomEmpty()) return;
   labPanels.markDetectiveStep("sources");
   state.stage = "investigate";
   setCondition("overlap80");
   els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 els.inspectModelBBtn.addEventListener("click", () => {
+  if (isCustomEmpty()) return;
   labPanels.markDetectiveStep("sources");
   state.stage = "investigate";
   setCondition(state.mode === "satellite" ? "overlap0" : "overlap40");
   els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 els.inspectModelCBtn.addEventListener("click", () => {
+  if (isCustomEmpty()) return;
   labPanels.markDetectiveStep("sources");
   state.stage = "investigate";
   setCondition("unseen");
@@ -1286,6 +1448,7 @@ els.investigateBtn.addEventListener("click", () => {
 });
 
 els.realZeroOverlapBtn.addEventListener("click", () => {
+  labPanels.closeTour();
   const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: 0 });
   const satRes = satExp.run("overlap0");
   const satAudit = runLeakageAudit(satRes);
@@ -1304,6 +1467,7 @@ els.realZeroOverlapBtn.addEventListener("click", () => {
 });
 
 els.inspectRealZeroBtn.addEventListener("click", () => {
+  labPanels.closeTour();
   if (state.mode !== "satellite" || state.conditionId !== "overlap0") {
     const nextRound = state.mode === "satellite" ? experiment.labelRound : 0;
     const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: nextRound });
@@ -1345,12 +1509,14 @@ for (const preset of GUIDED_PRESETS) {
 
 // ---- Audit panel buttons -------------------------------------------------
 els.inspectAffectedBtn.addEventListener("click", () => {
+  if (isCustomEmpty() || !baselineAudit) return;
   labPanels.markDetectiveStep("exclude");
   const next = nextChangedTestIndex(baselineAudit, state.selectedTest);
   if (next !== null) selectTest(next, { focus: true });
 });
 
 els.openAttributionBtn.addEventListener("click", () => {
+  if (isCustomEmpty()) return;
   labPanels.markDetectiveStep("exclude");
   setGridView("attribution");
   els.testGrid.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -1363,6 +1529,7 @@ els.gridViewTabs.querySelectorAll("button").forEach((btn) => {
 
 // ---- Alternative crop toggle ---------------------------------------------
 els.toggleAltCropBtn.addEventListener("click", () => {
+  if (isCustomEmpty() || !baselineAudit) return;
   state.showAltCrop = !state.showAltCrop;
   if (baselineAudit) renderTileAudit(baselineAudit);
 });
@@ -1421,6 +1588,7 @@ els.randomSeedBtn.addEventListener("click", () => {
 });
 
 els.redrawBtn.addEventListener("click", () => {
+  if (isCustomEmpty()) return;
   if (state.mode === "synthetic") {
     const checked = validateSeedInput(els.seedInput.value);
     if (!checked.ok) {
@@ -1463,6 +1631,7 @@ els.testGrid.addEventListener("keydown", (event) => {
 
 els.gotoForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (isCustomEmpty()) return;
   const trimmed = els.gotoInput.value.trim();
   const value = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
   if (!Number.isInteger(value) || value < 1 || value > 64) {
@@ -1506,6 +1675,7 @@ els.flipRowForm.addEventListener("submit", (event) => {
 els.flipRowInput.addEventListener("input", clearRowError);
 
 els.flipCancelBtn.addEventListener("click", () => {
+  if (isCustomEmpty()) return;
   state.pendingForecast = null;
   state.pendingTrainIndex = null;
   clearRowError();
@@ -1515,7 +1685,7 @@ els.flipCancelBtn.addEventListener("click", () => {
 });
 
 els.flipApplyBtn.addEventListener("click", () => {
-  if (state.pendingTrainIndex === null) return;
+  if (isCustomEmpty() || state.pendingTrainIndex === null) return;
   const trial = experiment.flipTrial(state.conditionId, state.pendingTrainIndex);
   state.flipTrainIndex = trial.trainIndex;
   state.flipOutcome = trial;
@@ -1529,6 +1699,7 @@ els.flipApplyBtn.addEventListener("click", () => {
 });
 
 els.undoFlipBtn.addEventListener("click", () => {
+  if (isCustomEmpty()) return;
   clearFlipState();
   renderAll();
   els.flipPreviewBtn.focus();
@@ -1536,12 +1707,14 @@ els.undoFlipBtn.addEventListener("click", () => {
 
 // ---- 1,000-round label randomization -------------------------------------
 els.runRandBtn.addEventListener("click", () => {
+  if (isCustomEmpty()) return;
   state.randActive = true;
   renderRandomization({ forceDraw: true });
 });
 
 // ---- Browser 100-seed batch runner ---------------------------------------
 function stopBatchHandles() {
+  batchRunToken += 1;
   if (activeWorker) {
     activeWorker.terminate();
     activeWorker = null;
@@ -1573,10 +1746,10 @@ function applyBatchProgress(completed, total, summary, labelRound) {
   renderBatchTable(summary);
 }
 
-function runFallbackBatch(seedCount, labelRound) {
+function runFallbackBatch(seedCount, labelRound, token) {
   let seed = 1;
   const step = () => {
-    if (!batchRunning) return;
+    if (!batchRunning || token !== batchRunToken) return;
     try {
       const end = Math.min(seedCount, seed + 1);
       for (; seed <= end; seed++) {
@@ -1616,6 +1789,7 @@ function runFallbackBatch(seedCount, labelRound) {
 function startBatchRun(seedCount = 100) {
   if (batchRunning) return;
   batchRunning = true;
+  const token = ++batchRunToken;
   batchRows = [];
   latestBatchSummary = null;
   latestBatchRound = null;
@@ -1636,7 +1810,7 @@ function startBatchRun(seedCount = 100) {
       const worker = new Worker(new URL("./audit-worker.mjs", import.meta.url), { type: "module" });
       activeWorker = worker;
       worker.onmessage = ({ data }) => {
-        if (!batchRunning) return;
+        if (!batchRunning || token !== batchRunToken) return;
         if (data.type === "progress") {
           applyBatchProgress(data.completed, data.total, data.summary, labelRound);
         } else if (data.type === "complete") {
@@ -1652,7 +1826,7 @@ function startBatchRun(seedCount = 100) {
         }
       };
       worker.onerror = (event) => {
-        if (!batchRunning) return;
+        if (!batchRunning || token !== batchRunToken) return;
         els.batchError.textContent = `Worker error: ${event.message || "could not run audit worker"}`;
         els.batchError.hidden = false;
         finishBatchUi("Batch stopped due to a worker error.");
@@ -1664,7 +1838,7 @@ function startBatchRun(seedCount = 100) {
       els.batchError.hidden = false;
     }
   }
-  runFallbackBatch(seedCount, labelRound);
+  runFallbackBatch(seedCount, labelRound, token);
 }
 
 els.runBatchBtn.addEventListener("click", () => startBatchRun(100));
@@ -1718,7 +1892,7 @@ function currentEvidenceObject() {
 }
 
 els.exportBtn.addEventListener("click", () => {
-  if (!currentResult) return;
+  if (isCustomEmpty() || !currentResult) return;
   const evidence = currentEvidenceObject();
   downloadBlob(
     JSON.stringify(evidence, null, 2),
@@ -1730,7 +1904,8 @@ els.exportBtn.addEventListener("click", () => {
 });
 
 els.tamperDemoBtn.addEventListener("click", () => {
-  if (!currentResult) return;
+  if (isCustomEmpty() || !currentResult) return;
+  importFileToken += 1;
   const tampered = JSON.parse(JSON.stringify(currentEvidenceObject()));
   let description;
   if (tampered.audit !== null) {
@@ -1758,16 +1933,20 @@ els.tamperDemoBtn.addEventListener("click", () => {
 
 els.copyLinkBtn.addEventListener("click", async () => {
   const url = window.location.href;
+  const customNote =
+    state.mode === "custom"
+      ? " (note: your private photo stays local and is not embedded in the URL — export V3 evidence JSON to share this run)."
+      : ".";
   try {
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
       await navigator.clipboard.writeText(url);
-      els.copyLinkStatus.textContent = "Link copied.";
+      els.copyLinkStatus.textContent = `Link copied${customNote}`;
       return;
     }
   } catch {
     // Fallback below.
   }
-  els.copyLinkStatus.textContent = `Copy from address bar: ${url}`;
+  els.copyLinkStatus.textContent = `Copy from address bar: ${url}${state.mode === "custom" ? customNote : ""}`;
 });
 
 els.importBtn.addEventListener("click", () => {
@@ -1778,6 +1957,7 @@ els.importInput.addEventListener("change", async () => {
   const file = els.importInput.files && els.importInput.files[0];
   els.importInput.value = "";
   if (!file) return;
+  const token = ++importFileToken;
 
   const showFailure = (message) => {
     renderImportStatus("fail", "Verification failed.", [
@@ -1794,8 +1974,11 @@ els.importInput.addEventListener("change", async () => {
 
   let evidence;
   try {
-    evidence = parseEvidenceText(await file.text());
+    const raw = await file.text();
+    if (token !== importFileToken) return;
+    evidence = parseEvidenceText(raw);
   } catch (err) {
+    if (token !== importFileToken) return;
     showFailure(`Field "${err.field ?? "file"}": ${err.message}`);
     return;
   }
@@ -2002,18 +2185,24 @@ function runCustomSplitAudit() {
 }
 
 els.loadLeakySplitBtn.addEventListener("click", () => {
+  splitAuditToken += 1;
   els.splitAuditInput.value = SAMPLE_SPLITS.leaky;
   runCustomSplitAudit();
 });
 
 els.loadCleanSplitBtn.addEventListener("click", () => {
+  splitAuditToken += 1;
   els.splitAuditInput.value = SAMPLE_SPLITS.clean;
   runCustomSplitAudit();
 });
 
-els.runSplitAuditBtn.addEventListener("click", runCustomSplitAudit);
+els.runSplitAuditBtn.addEventListener("click", () => {
+  splitAuditToken += 1;
+  runCustomSplitAudit();
+});
 
 els.splitAuditInput.addEventListener("input", () => {
+  splitAuditToken += 1;
   if (
     !latestRepair &&
     els.splitRepairPanel.hidden &&
@@ -2045,18 +2234,27 @@ els.splitAuditFile.addEventListener("change", async () => {
   const file = els.splitAuditFile.files && els.splitAuditFile.files[0];
   els.splitAuditFile.value = "";
   if (!file) return;
+  const token = ++splitAuditToken;
   if (file.size > SPLIT_AUDIT_MAX_BYTES) {
     showSplitAuditError(
       `Field "file": file is ${file.size.toLocaleString("en-US")} bytes, exceeding the ${SPLIT_AUDIT_MAX_BYTES.toLocaleString("en-US")}-byte limit.`,
     );
     return;
   }
-  els.splitAuditInput.value = await file.text();
-  runCustomSplitAudit();
+  try {
+    const text = await file.text();
+    if (token !== splitAuditToken) return;
+    els.splitAuditInput.value = text;
+    runCustomSplitAudit();
+  } catch (err) {
+    if (token !== splitAuditToken) return;
+    showSplitAuditError(`Could not read split file: ${err.message}`);
+  }
 });
 
 els.applyGroupSplitBtn.addEventListener("click", () => {
   if (!latestRepair || !latestRepair.groupSplit.feasible) return;
+  splitAuditToken += 1;
   labPanels.markDetectiveStep("repair");
   els.splitAuditInput.value = formatSplitCsv(latestRepair.groupSplit.records).trim();
   runCustomSplitAudit();
@@ -2195,7 +2393,11 @@ document.querySelectorAll("[data-expand-chart]").forEach((btn) => {
       drawAuditChart(els.lightboxCanvas, latestBatchSummary);
       title = "100-seed counterfactual leakage audit";
     } else if (key === "rand") {
-      drawRandomizationChart(els.lightboxCanvas, state.randActive ? latestRandResult : null);
+      drawRandomizationChart(
+        els.lightboxCanvas,
+        !isCustomEmpty() && state.randActive ? latestRandResult : null,
+        isCustomEmpty() ? "Upload a photo above to plot label randomization." : undefined,
+      );
       title = "1,000-round label randomization distribution";
     } else {
       title = labPanels.renderChartTo(key, els.lightboxCanvas);
@@ -2253,6 +2455,10 @@ window.addEventListener("resize", () => {
     resizeTimer = null;
     labPanels.redrawCharts();
     drawAuditChart(els.auditChartCanvas, latestBatchSummary);
-    drawRandomizationChart(els.randCanvas, state.randActive ? latestRandResult : null);
+    drawRandomizationChart(
+      els.randCanvas,
+      !isCustomEmpty() && state.randActive ? latestRandResult : null,
+      isCustomEmpty() ? "Upload a photo above to plot label randomization." : undefined,
+    );
   }, 150);
 });

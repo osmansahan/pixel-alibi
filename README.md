@@ -6,7 +6,7 @@
 >
 > - **Synthetic Lab (100 seeds × 64 = 6,400 predictions):** at 80% overlap, baseline scores **100%**, placebo leaves **100%**, and same-source exclusion drops it to **50.56%**.
 > - **Real Sentinel-2 Coin-Flip Lab (192 patches, 1,000 rounds):** even at **0% pixel overlap**, real landscapes still leak (**60.95%** measured vs **60.94%** exact theory `0.5 + 0.5q`, gap **+0.01 pp**) and collapse to **50.03%** only once same-source images are excluded.
-> - **Real EuroSAT 10-Class Classification (3-fold source-rotated, 192 locked test predictions):** at 80% overlap, **1-NN wins (86.46%)**; on truly unseen patches, **5-NN wins (38.54%)** while **1-NN drops to last place (32.81%)** — a textbook **leaderboard reversal** caused by data leakage.
+> - **Real EuroSAT 10-Class Classification (3-fold source-rotated, 192 locked test predictions):** at 80% overlap, **1-NN wins (86.46%)**; on **Unseen source images**, **5-NN wins (38.54%)** while **1-NN drops to last among the four learned classifiers (32.81%, above only the 9.38% random-guess floor)** — a textbook **leaderboard reversal** caused by data leakage.
 
 ![Counterfactual leakage audit across 100 seeds (6,400 predictions per condition)](docs/counterfactual-results.svg)
 
@@ -55,7 +55,7 @@ node scripts/run-real-classification.mjs
 | Same source, 0% overlap | 46/192 | 46.88% | 50.52% | 46.88% | 47.4% | 9.38% |
 | Unseen source images | 0/192 | 32.81% | 38.54% | 36.98% | 35.94% | 9.38% |
 
-*Leaderboard reversal:* at 80% overlap, **1-NN** ranks #1 (**86.46%**). On genuinely unseen scenes, **5-NN** ranks #1 (**38.54%**) while **1-NN** falls to last place (**32.81%**) — **+53.65 pp** inflation.
+*Leaderboard reversal:* at 80% overlap, **1-NN** ranks #1 (**86.46%**). On **Unseen source images**, **5-NN** ranks #1 (**38.54%**) while **1-NN** drops to last among the four learned classifiers (**32.81%**, above only the **9.38%** random-guess floor) — **+53.65 pp** inflation.
 
 ### Real Sentinel-2 (EuroSAT RGB, 192 patches, 1,000 coin-flip label rounds)
 

@@ -133,6 +133,22 @@ export function createLabPanels(doc, callbacks) {
 
   function renderTheory(ctx) {
     const stageVisible = ctx.stage === "explore" || ctx.stage === "all";
+    if (ctx.customEmpty) {
+      lastTheoryKey = "";
+      latestConv = null;
+      els.theoryMetrics.replaceChildren(
+        metricTile(
+          "Theory convergence",
+          "Awaiting image",
+          "Upload a PNG, JPG, or WebP photo above to compare theory against 1,000 coin-flip rounds.",
+        ),
+      );
+      els.theoryScopeNote.textContent = "No custom image loaded yet.";
+      if (stageVisible) {
+        drawConvergenceChart(els.convergenceCanvas, null, "Upload a photo above to plot theory convergence.");
+      }
+      return;
+    }
     if (!ctx.baselineResult || !ctx.baselineAudit || ctx.flipTrainIndex !== null) {
       lastTheoryKey = "";
       latestConv = null;
@@ -177,7 +193,16 @@ export function createLabPanels(doc, callbacks) {
   }
 
   function updateFlowReadout(ctx) {
-    if (!ctx || !ctx.baselineAudit) return;
+    if (!ctx) return;
+    if (ctx.customEmpty || !ctx.baselineAudit || !ctx.baselineResult) {
+      els.toggleLeakageFlowBtn.disabled = true;
+      els.toggleLeakageFlowBtn.textContent = "Remove Leakage";
+      els.toggleLeakageFlowBtn.setAttribute("aria-pressed", "false");
+      els.flowScoreReadout.textContent =
+        "Upload a photo above to trace training-to-test leakage on your own image.";
+      return;
+    }
+    els.toggleLeakageFlowBtn.disabled = false;
     const aud = ctx.baselineAudit;
     const pctBase = Math.round((aud.baselineCorrect / aud.total) * 10000) / 100;
     const pctExcl = Math.round((aud.excludedCorrect / aud.total) * 10000) / 100;
@@ -191,6 +216,13 @@ export function createLabPanels(doc, callbacks) {
   }
 
   function drawFlowFrame(ctx) {
+    if (ctx.customEmpty || !ctx.baselineResult || !ctx.baselineAudit) {
+      drawLeakageFlow(els.flowCanvas, null, null, {
+        emptyMessage: "Upload a photo above to render Leakage Flow.",
+      });
+      updateFlowReadout(ctx);
+      return;
+    }
     drawLeakageFlow(els.flowCanvas, ctx.baselineResult, ctx.baselineAudit, {
       progress: flowProgress,
       selectedTest: ctx.selectedTest,
@@ -317,7 +349,7 @@ export function createLabPanels(doc, callbacks) {
   }
 
   function renderMultiModelOnActive() {
-    if (!lastContext || !lastContext.baselineResult || !lastContext.unseenResult) return;
+    if (!lastContext || lastContext.customEmpty || !lastContext.baselineResult || !lastContext.unseenResult) return;
     const suite = evaluateModelSuite(lastContext.baselineResult, {
       numClasses: 2,
       seed: lastContext.pixelSeed + lastContext.labelRound * 31,
@@ -363,12 +395,18 @@ export function createLabPanels(doc, callbacks) {
     }
     const res = cachedRealClass;
     const rev = res.leaderboardReversal;
+    const unseenRow = res.rows.find((row) => row.conditionId === "unseen");
+    const unseenRandom = unseenRow ? unseenRow.models.find((m) => m.modelId === "random") : null;
     if (rev && rev.detected) {
+      const randomFloorNote = unseenRandom
+        ? ` (above only the ${unseenRandom.accuracyPct}% random-guess floor; `
+        : " (";
       els.realClassSummary.textContent =
         `Leaderboard reversal across ${res.totalPerCondition} locked EuroSAT Sentinel-2 patches (10 real land-cover classes, 10% chance): ` +
         `at 80% overlap, ${rev.leakyWinner.shortLabel} wins (${rev.leakyWinner.accuracyPct}%); ` +
-        `on truly unseen scenes, ${rev.unseenWinner.shortLabel} wins (${rev.unseenWinner.accuracyPct}%) while ` +
-        `${rev.leakyWinner.shortLabel} falls to ${rev.leakyWinnerOnUnseen.accuracyPct}% (+${(rev.leakyWinner.accuracyPct - rev.leakyWinnerOnUnseen.accuracyPct).toFixed(2)} pp inflation).`;
+        `on Unseen source images, ${rev.unseenWinner.shortLabel} wins (${rev.unseenWinner.accuracyPct}%) while ` +
+        `${rev.leakyWinner.shortLabel} drops to last among the four learned classifiers at ${rev.leakyWinnerOnUnseen.accuracyPct}%` +
+        `${randomFloorNote}+${(rev.leakyWinner.accuracyPct - rev.leakyWinnerOnUnseen.accuracyPct).toFixed(2)} pp inflation).`;
     } else {
       els.realClassSummary.textContent =
         `3-fold source-rotated real EuroSAT 10-class experiment (${res.totalPerCondition} locked test predictions per condition).`;
@@ -426,7 +464,7 @@ export function createLabPanels(doc, callbacks) {
   }
 
   function renderBootstrap() {
-    if (!lastContext || !lastContext.baselineResult || !lastContext.baselineAudit) return;
+    if (!lastContext || lastContext.customEmpty || !lastContext.baselineResult || !lastContext.baselineAudit) return;
     if (lastContext.flipTrainIndex !== null) {
       els.bootstrapSummary.textContent = "Clear the active label flip to run source-level bootstrap on the clean baseline.";
       els.bootstrapMetrics.replaceChildren();
@@ -504,6 +542,32 @@ export function createLabPanels(doc, callbacks) {
   }
 
   function renderDetective(ctx) {
+    const detectiveButtons = [
+      els.trustModelABtn,
+      els.trustModelBBtn,
+      els.trustModelCBtn,
+      els.trustNeitherBtn,
+      els.inspectModelABtn,
+      els.inspectModelBBtn,
+      els.inspectModelCBtn,
+      els.finalModelABtn,
+      els.finalModelBBtn,
+      els.finalModelCBtn,
+      els.finalNeitherBtn,
+    ];
+    if (ctx.customEmpty || !ctx.overlap80Result || !ctx.unseenResult) {
+      lastDetectiveModel = null;
+      els.challengeAccA.textContent = "—";
+      els.challengeAccB.textContent = "—";
+      els.challengeAccC.textContent = "—";
+      els.challengeReveal.hidden = true;
+      els.challengeRevealText.textContent = "";
+      els.detectiveFinalRow.hidden = true;
+      els.detectiveVerdict.hidden = true;
+      for (const btn of detectiveButtons) btn.disabled = true;
+      return;
+    }
+    for (const btn of detectiveButtons) btn.disabled = false;
     const subtleResult = ctx.mode === "satellite" ? ctx.overlap0Result : ctx.overlap40Result;
     const model = buildDetectiveChallengeModel({
       highResult: ctx.overlap80Result,
@@ -645,7 +709,7 @@ export function createLabPanels(doc, callbacks) {
   });
 
   els.flowCanvas.addEventListener("keydown", (event) => {
-    if (!lastContext) return;
+    if (!lastContext || lastContext.customEmpty || !lastContext.baselineResult) return;
     let next = lastContext.selectedTest;
     switch (event.key) {
       case "ArrowDown":
@@ -680,13 +744,14 @@ export function createLabPanels(doc, callbacks) {
   });
 
   els.toggleLeakageFlowBtn.addEventListener("click", () => {
+    if (!lastContext || lastContext.customEmpty || !lastContext.baselineResult) return;
     flowExcluded = !flowExcluded;
     if (flowExcluded) markDetectiveStep("exclude");
     animateFlowTo(flowExcluded ? 1 : 0);
   });
 
   els.flowCanvas.addEventListener("click", (event) => {
-    if (!lastContext) return;
+    if (!lastContext || lastContext.customEmpty || !lastContext.baselineResult) return;
     const rect = els.flowCanvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const x = ((event.clientX - rect.left) / rect.width) * els.flowCanvas.width;
@@ -726,6 +791,7 @@ export function createLabPanels(doc, callbacks) {
     [els.finalNeitherBtn, "neither"],
   ]) {
     btn.addEventListener("click", () => {
+      if (!lastContext || lastContext.customEmpty) return;
       finalChoice = choice;
       completedDetectiveSteps.add("reevaluate");
       renderDetectiveChecklist();
@@ -755,13 +821,13 @@ export function createLabPanels(doc, callbacks) {
   }
 
   function getLatestBootstrapFor(ctx) {
-    if (ctx.flipTrainIndex != null) return null;
+    if (ctx.customEmpty || ctx.flipTrainIndex != null) return null;
     const key = `${ctx.mode}:${ctx.customRev ?? 0}:${ctx.pixelSeed}:${ctx.labelRound}:${ctx.conditionId}`;
     return key === cachedBootstrapKey ? latestBootstrap : null;
   }
 
   function setSelectedTile(index) {
-    if (!lastContext) return;
+    if (!lastContext || lastContext.customEmpty) return;
     lastContext = { ...lastContext, selectedTest: index };
     drawFlowFrame(lastContext);
   }
@@ -769,24 +835,42 @@ export function createLabPanels(doc, callbacks) {
   function redrawCharts() {
     if (!lastContext) return;
     drawFlowFrame(lastContext);
-    drawConvergenceChart(els.convergenceCanvas, latestConv);
+    drawConvergenceChart(
+      els.convergenceCanvas,
+      latestConv,
+      lastContext.customEmpty ? "Upload a photo above to plot theory convergence." : undefined,
+    );
     if (latestStressSweep) {
       drawStressTestChart(els.stressCanvas, latestStressSweep, latestStressActive);
     }
-    drawBootstrapChart(els.bootstrapCanvas, latestBootstrap);
+    drawBootstrapChart(
+      els.bootstrapCanvas,
+      latestBootstrap,
+      lastContext.customEmpty ? "Upload a photo above to plot 95% CI." : undefined,
+    );
   }
 
   function renderChartTo(chartKey, targetCanvas) {
     if (!lastContext || !targetCanvas) return null;
     if (chartKey === "flow") {
-      drawLeakageFlow(targetCanvas, lastContext.baselineResult, lastContext.baselineAudit, {
-        progress: flowProgress,
-        selectedTest: lastContext.selectedTest,
-      });
+      drawLeakageFlow(
+        targetCanvas,
+        lastContext.customEmpty ? null : lastContext.baselineResult,
+        lastContext.customEmpty ? null : lastContext.baselineAudit,
+        {
+          progress: flowProgress,
+          selectedTest: lastContext.selectedTest,
+          emptyMessage: "Upload a photo above to render Leakage Flow.",
+        },
+      );
       return "Leakage Flow — 128 training rows → 64 locked test tiles";
     }
     if (chartKey === "convergence") {
-      drawConvergenceChart(targetCanvas, latestConv);
+      drawConvergenceChart(
+        targetCanvas,
+        lastContext.customEmpty ? null : latestConv,
+        lastContext.customEmpty ? "Upload a photo above to plot theory convergence." : undefined,
+      );
       return "Theory vs measurement convergence (1,000 coin-flip rounds)";
     }
     if (chartKey === "stress") {
@@ -796,14 +880,20 @@ export function createLabPanels(doc, callbacks) {
       return "Leakage Stress Test — accuracy vs leaked source fraction";
     }
     if (chartKey === "bootstrap") {
-      drawBootstrapChart(targetCanvas, latestBootstrap);
+      drawBootstrapChart(
+        targetCanvas,
+        lastContext.customEmpty ? null : latestBootstrap,
+        lastContext.customEmpty ? "Upload a photo above to plot 95% CI." : undefined,
+      );
       return "Source-level bootstrap 95% confidence interval";
     }
     return null;
   }
 
   function update(ctx) {
-    const flowKey = `${ctx.mode}:${ctx.customRev ?? 0}:${ctx.pixelSeed}:${ctx.conditionId}`;
+    const flowKey = ctx.customEmpty
+      ? "custom:empty"
+      : `${ctx.mode}:${ctx.customRev ?? 0}:${ctx.pixelSeed}:${ctx.conditionId}`;
     if (flowKey !== lastFlowKey) {
       if (flowRafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(flowRafId);
@@ -820,6 +910,23 @@ export function createLabPanels(doc, callbacks) {
     renderStressTest();
     renderDetective(ctx);
     renderTourBar();
+    els.runMultiModelBtn.disabled = Boolean(ctx.customEmpty);
+    els.runBootstrapBtn.disabled = Boolean(ctx.customEmpty);
+    if (ctx.customEmpty) {
+      els.multiModelTableWrap.replaceChildren();
+      els.multiModelSummary.textContent =
+        "Upload a photo above to evaluate all 5 classifiers on your own image (EuroSAT 10-class below runs independently).";
+      latestBootstrap = null;
+      cachedBootstrapKey = "";
+      els.bootstrapSummary.textContent =
+        "Upload a photo above to run 1,000 source-level bootstrap replicates on your own image.";
+      els.bootstrapMetrics.replaceChildren();
+      els.cohortTableWrap.replaceChildren();
+      if (ctx.stage === "repair" || ctx.stage === "all") {
+        drawBootstrapChart(els.bootstrapCanvas, null, "Upload a photo above to plot 95% CI.");
+      }
+      return;
+    }
     if (!els.multiModelTableWrap.hidden && els.multiModelTableWrap.children.length > 0) {
       renderMultiModelOnActive();
     }

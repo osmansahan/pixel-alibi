@@ -345,7 +345,11 @@ export function drawAuditChart(canvas, summary) {
   }
 }
 
-export function drawRandomizationChart(canvas, randResult) {
+export function drawRandomizationChart(
+  canvas,
+  randResult,
+  emptyMessage = "Click 'Run 1,000 label rounds' to plot accuracy distributions",
+) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const { width, height, compact } = fitChartCanvas(canvas, 720, 220, { minMobileH: 255 });
@@ -413,7 +417,7 @@ export function drawRandomizationChart(canvas, randResult) {
     ctx.textAlign = "center";
     ctx.font = "13px system-ui, sans-serif";
     ctx.fillText(
-      "Click 'Run 1,000 label rounds' to plot accuracy distributions",
+      emptyMessage,
       layout.plotLeft + layout.plotWidth / 2,
       layout.plotTop + layout.plotHeight / 2,
     );
@@ -456,7 +460,11 @@ export function drawRandomizationChart(canvas, randResult) {
  * Plot live convergence of running coin-flip label means (1..maxRounds)
  * against the closed-form theoretical lines (0.5 + 0.5q and 50%).
  */
-export function drawConvergenceChart(canvas, conv) {
+export function drawConvergenceChart(
+  canvas,
+  conv,
+  emptyMessage = "Convergence data unavailable on a flipped run.",
+) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const { width: w, height: h, compact } = fitChartCanvas(canvas, 720, 220, { minMobileH: 265 });
@@ -472,7 +480,7 @@ export function drawConvergenceChart(canvas, conv) {
     ctx.fillStyle = "#5d6b78";
     ctx.font = "13px system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("Convergence data unavailable on a flipped run.", w / 2, h / 2);
+    ctx.fillText(emptyMessage, w / 2, h / 2);
     return;
   }
 
@@ -575,10 +583,25 @@ export function drawConvergenceChart(canvas, conv) {
  * to 64 locked test tiles (right). `progress` in [0, 1] smoothly morphs edges
  * from baseline neighbours to excluded neighbours.
  */
-export function drawLeakageFlow(canvas, result, audit, { progress = 0, selectedTest = 0 } = {}) {
+export function drawLeakageFlow(
+  canvas,
+  result,
+  audit,
+  { progress = 0, selectedTest = 0, emptyMessage = "Upload a photo above to render Leakage Flow." } = {},
+) {
   const ctx = canvas.getContext("2d");
-  if (!ctx || !result || !audit) return;
+  if (!ctx) return;
   const { width, height, compact } = fitChartCanvas(canvas, 720, 360, { minMobileH: 380 });
+  if (!result || !audit) {
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = "#5d6b78";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(emptyMessage, width / 2, height / 2);
+    return;
+  }
   const layout = flowNodeLayout(width, height);
   const t = Math.max(0, Math.min(1, progress));
 
@@ -862,7 +885,11 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
 /**
  * Histogram of source-level bootstrap accuracy drops (pp) with shaded 95% CI.
  */
-export function drawBootstrapChart(canvas, boot) {
+export function drawBootstrapChart(
+  canvas,
+  boot,
+  emptyMessage = "Click 'Run 1,000 source bootstraps' to plot 95% CI",
+) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   const { width: w, height: h, compact } = fitChartCanvas(canvas, 720, 220, { minMobileH: 255 });
@@ -878,7 +905,7 @@ export function drawBootstrapChart(canvas, boot) {
     ctx.fillStyle = "#5d6b78";
     ctx.font = "13px system-ui, sans-serif";
     ctx.textAlign = "center";
-    ctx.fillText("Click 'Run 1,000 source bootstraps' to plot 95% CI", w / 2, h / 2);
+    ctx.fillText(emptyMessage, w / 2, h / 2);
     return;
   }
 

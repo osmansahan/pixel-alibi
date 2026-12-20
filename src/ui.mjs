@@ -37,7 +37,7 @@ export const GUIDED_TOUR_STEPS = Object.freeze([
     mode: "satellite",
     conditionId: "overlap80",
     view: "attribution",
-    summary: "Scroll to Multi-Model & EuroSAT 10-Class and run the 3-fold test: 1-NN wins at 80% overlap (86.46%) yet drops to last place on unseen scenes (32.81%).",
+    summary: "Scroll to Multi-Model & EuroSAT 10-Class and run the 3-fold test: 1-NN wins at 80% overlap (86.46%) yet drops to last among the four learned classifiers on Unseen source images (32.81%, above only the 9.38% random-guess floor).",
   }),
   Object.freeze({
     id: "repair",
