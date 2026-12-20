@@ -8,6 +8,7 @@ import { histogram, squaredDistance } from "./predict.mjs";
 export { classifyAttribution, ATTRIBUTION_CLASSES } from "./audit.mjs";
 
 export const GRID_VIEWS = Object.freeze(["accuracy", "attribution"]);
+export const LAB_MODES = Object.freeze(["synthetic", "satellite", "custom"]);
 
 export const ATTRIBUTION_META = Object.freeze({
   dependent: Object.freeze({
@@ -302,14 +303,21 @@ export function parseQuery(search) {
     out.view = "attribution";
   }
 
+  const modeText = params.get("mode");
+  if (modeText === "satellite") {
+    out.mode = "satellite";
+  }
+
   return Object.freeze(out);
 }
 
 /**
- * Canonical query string for an experiment state. Defaults (seed 1, round 1,
- * overlap80, tile 1, no flip, accuracy view) are omitted so the bare URL stays clean.
+ * Canonical query string for an experiment state. Defaults (synthetic mode,
+ * seed 1, round 1, overlap80, tile 1, no flip, accuracy view) are omitted so
+ * the bare URL stays clean.
  */
 export function buildQuery({
+  mode = "synthetic",
   pixelSeed = 1,
   labelRound = 0,
   conditionId = "overlap80",
@@ -318,6 +326,7 @@ export function buildQuery({
   view = "accuracy",
 } = {}) {
   const params = new URLSearchParams();
+  if (mode === "satellite") params.set("mode", "satellite");
   if (pixelSeed !== 1) params.set("seed", String(pixelSeed));
   if (labelRound !== 0) params.set("round", String(labelRound + 1));
   if (conditionId !== "overlap80") params.set("condition", conditionId);
@@ -334,7 +343,7 @@ export function buildQuery({
  * Dynamic, scientifically accurate hero headline derived strictly from the
  * running experiment result (never hardcoded).
  */
-export function heroCopyForRun(result, audit = null) {
+export function heroCopyForRun(result, audit = null, { mode = "synthetic" } = {}) {
   const pct = formatPercent(result.correctCount, result.test.length);
   if (result.flipTrainIndex !== null) {
     return Object.freeze({
@@ -342,13 +351,24 @@ export function heroCopyForRun(result, audit = null) {
       questionLine: `Only predictions copying train #${result.flipTrainIndex + 1} moved.`,
     });
   }
+  const sourceNoun =
+    mode === "satellite"
+      ? "Real Sentinel-2 imagery"
+      : mode === "custom"
+        ? "Your uploaded image"
+        : "Completely random labels";
   let questionLine;
   if (result.conditionId === "unseen") {
     questionLine = "No shared sources — back to chance.";
+  } else if (result.conditionId === "overlap0" && mode !== "synthetic" && result.sameSourceCount >= 8) {
+    questionLine = "Zero pixel overlap — yet real landscapes still leak.";
   } else if (result.sameSourceCount >= 50) {
     questionLine = "Can you find the leak?";
   } else if (result.sameSourceCount > 0) {
-    questionLine = "Partial overlap still leaks — see how much.";
+    questionLine =
+      mode === "satellite"
+        ? `${sourceNoun}, coin-flip labels. Can you find the leak?`
+        : "Partial overlap still leaks — see how much.";
   } else {
     questionLine = "No overlapping pixels — accuracy collapses to chance.";
   }

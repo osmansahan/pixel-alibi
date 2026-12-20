@@ -287,3 +287,17 @@ test("buildBlindChallengeModel derives live scores and honest reveal copy for ea
   assert.match(model.revealForChoice("B"), /Good instinct/);
   assert.match(model.revealForChoice("neither"), /Best scientific instinct/);
 });
+
+test("mode=satellite round-trips through URL query helpers and customizes heroCopyForRun", () => {
+  assert.equal(buildQuery({ mode: "synthetic" }), "");
+  assert.equal(buildQuery({ mode: "custom" }), "");
+  assert.equal(buildQuery({ mode: "satellite", conditionId: "overlap0" }), "?mode=satellite&condition=overlap0");
+  assert.deepEqual({ ...parseQuery("?mode=satellite&seed=2") }, { mode: "satellite", seed: 2 });
+  assert.deepEqual({ ...parseQuery("?mode=bogus&seed=2") }, { seed: 2 });
+
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const r40 = exp.run("overlap40");
+  assert.match(heroCopyForRun(r40, null, { mode: "satellite" }).questionLine, /Real Sentinel-2 imagery/);
+  const r0Fake = { ...r40, conditionId: "overlap0", sameSourceCount: 14 };
+  assert.match(heroCopyForRun(r0Fake, null, { mode: "satellite" }).questionLine, /Zero pixel overlap/);
+});

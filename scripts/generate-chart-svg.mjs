@@ -5,6 +5,7 @@ import { writeFileSync } from "node:fs";
 import { createExperiment } from "../src/experiment.mjs";
 import { CONDITIONS } from "../src/split.mjs";
 import { runLeakageAudit, summarizeAuditBatch } from "../src/audit.mjs";
+import { runRealSatelliteBenchmark } from "../src/real-satellite.mjs";
 import { auditChartLayout } from "../src/ui.mjs";
 
 const rows = [];
@@ -116,3 +117,68 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" wid
 
 writeFileSync("docs/counterfactual-results.svg", svg, "utf8");
 console.log("Wrote docs/counterfactual-results.svg", svg.length, "bytes");
+
+// Second SVG: Synthetic (100 seeds) vs Real Sentinel-2 (1,000 label rounds)
+const realBench = runRealSatelliteBenchmark({ labelSeed: 1, rounds: 1000 });
+const realById = new Map(realBench.rows.map((r) => [r.conditionId, r]));
+
+const realPoly = (key) =>
+  layout.overlapConditionIds
+    .map((cid) => `${r2(layout.xForCondition(cid))},${r2(layout.yForPct(realById.get(cid)[key]))}`)
+    .join(" ");
+
+const realMarkers = (key, color, shape) =>
+  [...layout.overlapConditionIds, layout.unseenConditionId]
+    .map((cid) => {
+      const x = r2(layout.xForCondition(cid));
+      const y = r2(layout.yForPct(realById.get(cid)[key]));
+      if (shape === "square") return `<rect x="${r2(x - 4)}" y="${r2(y - 4)}" width="8" height="8" fill="${color}"/>`;
+      if (shape === "diamond") return `<polygon points="${x},${r2(y - 5.5)} ${r2(x + 5.5)},${y} ${x},${r2(y + 5.5)} ${r2(x - 5.5)},${y}" fill="${color}"/>`;
+      return `<circle cx="${x}" cy="${y}" r="4.5" fill="${color}"/>`;
+    })
+    .join("\n  ");
+
+const x0 = r2(layout.xForCondition("overlap0"));
+const r0Real = realById.get("overlap0");
+const r0Synth = byId.get("overlap0");
+const y0Real = r2(layout.yForPct(r0Real.baselinePct));
+
+const svgReal = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Synthetic versus real Sentinel-2 EuroSAT leakage comparison across six conditions">
+  <rect width="${W}" height="${H}" rx="12" fill="#fffdf7" stroke="#ddd2bd"/>
+  <g font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
+  <text x="${layout.plotLeft}" y="18" font-size="13" font-weight="700" fill="#18222e">Synthetic (100 seeds) vs Real Sentinel-2 EuroSAT (192 patches, 1,000 label rounds)</text>
+
+  ${gridLines}
+
+  <line x1="${r2(layout.dividerX)}" y1="${layout.plotTop}" x2="${r2(layout.dividerX)}" y2="${layout.plotBottom}" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="4 4"/>
+  ${xLabels}
+  <text x="${r2((layout.plotLeft + layout.dividerX) / 2)}" y="${layout.plotBottom + 38}" text-anchor="middle" font-size="11" fill="#5d6b78">Same-source crop overlap</text>
+  <text x="${r2(layout.unseenX)}" y="${layout.plotBottom + 38}" text-anchor="middle" font-size="11" fill="#5d6b78">Disjoint</text>
+
+  <polyline fill="none" stroke="#1757a8" stroke-width="2.5" stroke-dasharray="6 4" points="${polyline("baselinePct")}"/>
+  <polyline fill="none" stroke="#d95f06" stroke-width="3.2" points="${realPoly("baselinePct")}"/>
+  <polyline fill="none" stroke="#7c3aed" stroke-width="2.4" points="${realPoly("excludedPct")}"/>
+
+  ${markers("baselinePct", "#1757a8", "circle")}
+  ${realMarkers("baselinePct", "#d95f06", "square")}
+  ${realMarkers("excludedPct", "#7c3aed", "diamond")}
+
+  <text x="${r2(x0 + 28)}" y="${r2(y0Real - 36)}" text-anchor="end" font-size="11" font-weight="700" fill="#b44d04">0% overlap: real ${fmtPct(r0Real.baselinePct)} vs synth ${fmtPct(r0Synth.baselinePct)}</text>
+  <line x1="${r2(x0)}" y1="${r2(y0Real - 31)}" x2="${r2(x0)}" y2="${r2(y0Real - 5)}" stroke="#b44d04" stroke-width="1" stroke-dasharray="2 2"/>
+  <text x="${r2(x80 + 10)}" y="${r2(layout.yForPct(realById.get("overlap80").excludedPct) + 18)}" font-size="11" font-weight="700" fill="#7c3aed">Real after exclusion: ~50% across all overlaps</text>
+  <text x="${r2(layout.plotRight - 4)}" y="${r2(layout.yForPct(50) + 14)}" text-anchor="end" font-size="10" fill="#64748b">50% chance</text>
+
+  <g transform="translate(${r2(W / 2 - 220)}, ${H - 16})">
+    <rect x="0" y="-9" width="10" height="10" fill="#1757a8"/>
+    <text x="15" y="0" font-size="11" fill="#18222e">Synthetic baseline</text>
+    <rect x="130" y="-9" width="10" height="10" fill="#d95f06"/>
+    <text x="145" y="0" font-size="11" fill="#18222e">Real Sentinel-2 baseline</text>
+    <rect x="296" y="-9" width="10" height="10" fill="#7c3aed"/>
+    <text x="311" y="0" font-size="11" fill="#18222e">Real same-source excluded</text>
+  </g>
+  </g>
+</svg>
+`;
+
+writeFileSync("docs/synthetic-vs-real.svg", svgReal, "utf8");
+console.log("Wrote docs/synthetic-vs-real.svg", svgReal.length, "bytes");

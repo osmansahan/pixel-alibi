@@ -26,12 +26,17 @@ export const PALETTE = Object.freeze(
   }),
 );
 
-export function drawCrop(canvas, pixels) {
+export function drawCrop(canvas, pixels, rgb = null) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
   for (let y = 0; y < 10; y++) {
     for (let x = 0; x < 10; x++) {
-      ctx.fillStyle = PALETTE[pixels[y * 10 + x]];
+      const i = y * 10 + x;
+      if (rgb) {
+        ctx.fillStyle = `rgb(${rgb[i * 3]},${rgb[i * 3 + 1]},${rgb[i * 3 + 2]})`;
+      } else {
+        ctx.fillStyle = PALETTE[pixels[i]];
+      }
       ctx.fillRect(x, y, 1, 1);
     }
   }
@@ -51,10 +56,17 @@ export function drawSourceStrip(canvas, sources, model) {
     ctx.strokeRect(ox + rect.x * s + 2, oy + rect.y * s + 2, rect.w * s - 4, rect.h * s - 4);
   };
   const drawStrip = (sourceId, ox, oy, s) => {
-    const pixels = sources[sourceId].pixels;
+    const src = sources[sourceId];
+    const pixels = src.pixels;
+    const rgb = src.rgb || null;
     for (let y = 0; y < 10; y++) {
       for (let x = 0; x < 20; x++) {
-        ctx.fillStyle = PALETTE[pixels[y * 20 + x]];
+        const i = y * 20 + x;
+        if (rgb) {
+          ctx.fillStyle = `rgb(${rgb[i * 3]},${rgb[i * 3 + 1]},${rgb[i * 3 + 2]})`;
+        } else {
+          ctx.fillStyle = PALETTE[pixels[i]];
+        }
         ctx.fillRect(ox + x * s, oy + y * s, s, s);
       }
     }
