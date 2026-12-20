@@ -170,12 +170,10 @@ const DIFFERENT_SOURCE_LAYOUT = Object.freeze({
   stripHeight: 100,
 });
 
-/** Canvas layout coordinates for the source-image diagram (400 x 248 px). */
 export function sourceStripLayout(sameSourceChosen) {
   return sameSourceChosen ? SAME_SOURCE_LAYOUT : DIFFERENT_SOURCE_LAYOUT;
 }
 
-/** Human-readable notice when an active flip is cleared by another action. */
 export function formatClearedFlipNotice(trainIndex, reason) {
   if (!Number.isInteger(trainIndex) || trainIndex < 0 || trainIndex >= TRAIN_COUNT || !reason) {
     return null;
@@ -183,10 +181,6 @@ export function formatClearedFlipNotice(trainIndex, reason) {
   return `Previous flip on train #${trainIndex + 1} was cleared after ${reason}.`;
 }
 
-/**
- * Validate a seed typed by the user.
- * @returns {ok:true, value} or {ok:false, field:'seed', message}
- */
 export function validateSeedInput(text) {
   const trimmed = String(text ?? "").trim();
   if (trimmed === "") return { ok: false, field: "seed", message: "Seed is empty. Enter a whole number from 0 to 4,294,967,295." };
@@ -200,12 +194,10 @@ export function validateSeedInput(text) {
   return { ok: true, value };
 }
 
-/** "64 / 64" style counter text, numerator and denominator always shown. */
 export function formatCount(n, d) {
   return `${n} / ${d}`;
 }
 
-/** Percentage text with at most two decimals, e.g. "80.88%". */
 export function formatPercent(n, d) {
   if (d === 0) return "—";
   const pct = Math.round(((n / d) * 100) * 100) / 100;
@@ -267,7 +259,6 @@ export function buildInspectorModel(result, testIndex) {
   });
 }
 
-/** Affected predictions shown to the user, in 1-based tile numbers as well as 0-based ids. */
 export function affectedDisplay(zeroBasedIndices) {
   return Object.freeze({
     zeroBased: Object.freeze([...zeroBasedIndices]),
@@ -276,11 +267,6 @@ export function affectedDisplay(zeroBasedIndices) {
   });
 }
 
-/**
- * Validate a training row typed by the user. The interface shows rows as
- * 1..128; `index` is the 0-based training order used by the experiment.
- * @returns {ok:true, value, index} or {ok:false, field:'trainRow', message}
- */
 export function validateTrainRowInput(text) {
   const trimmed = String(text ?? "").trim();
   if (trimmed === "") {
@@ -296,11 +282,6 @@ export function validateTrainRowInput(text) {
   return { ok: true, value, index: value - 1 };
 }
 
-/**
- * First training row (0-based) that no test prediction chose as its nearest
- * neighbour, or null if every row is chosen at least once. With 64 tests and
- * 128 training rows at least 64 rows are always unused.
- */
 export function pickUnusedTrainRow(result) {
   const used = new Set(result.neighbours);
   for (let i = 0; i < result.train.length; i++) {
@@ -309,13 +290,7 @@ export function pickUnusedTrainRow(result) {
   return null;
 }
 
-/**
- * Parse a location.search string into a validated partial experiment state.
- * Unknown or invalid parameters are ignored (never thrown), so a hand-edited
- * or truncated link still opens a working experiment.
- * `round` is 1-based like the on-screen label; `labelRound` returned is 0-based.
- * @returns frozen object with any of: seed, labelRound, conditionId, test, flipTrainIndex
- */
+/** Parse query params safely (invalid values ignored; URL `round` is 1-based, returned `labelRound` is 0-based). */
 export function parseQuery(search) {
   const params = new URLSearchParams(String(search ?? ""));
   const out = {};
@@ -369,11 +344,6 @@ export function parseQuery(search) {
   return Object.freeze(out);
 }
 
-/**
- * Canonical query string for an experiment state. Defaults (synthetic mode,
- * seed 1, round 1, overlap80, tile 1, no flip, accuracy view, explore stage)
- * are omitted so the bare URL stays clean.
- */
 export function buildQuery({
   mode = "synthetic",
   pixelSeed = 1,
@@ -401,10 +371,6 @@ export function buildQuery({
   return query ? `?${query}` : "";
 }
 
-/**
- * Dynamic, scientifically accurate hero headline derived strictly from the
- * running experiment result (never hardcoded).
- */
 export function heroCopyForRun(result, audit = null, { mode = "synthetic" } = {}) {
   const pct = formatPercent(result.correctCount, result.test.length);
   if (result.flipTrainIndex !== null) {
@@ -443,7 +409,6 @@ export function heroCopyForRun(result, audit = null, { mode = "synthetic" } = {}
   });
 }
 
-/** 64-bin colour histogram comparison model for the inspector chart. */
 export function histogramChartModel(testPixels, trainPixels) {
   const testHist = histogram(testPixels);
   const trainHist = histogram(trainPixels);
@@ -461,11 +426,6 @@ export function histogramChartModel(testPixels, trainPixels) {
   });
 }
 
-/**
- * Pure geometry for the 100-seed counterfactual audit chart.
- * Plots overlap80..overlap0 left-to-right across the main band and separates
- * `unseen` to the right of a vertical divider line.
- */
 export function auditChartLayout(width = 720, height = 300) {
   const compact = width < 520;
   const pad = Object.freeze({ left: 50, right: 20, top: compact ? 52 : 32, bottom: 56 });
@@ -522,10 +482,6 @@ export function auditChartLayout(width = 720, height = 300) {
   });
 }
 
-/**
- * Pure geometry for the 1,000-round label randomization distribution chart.
- * Maps discrete correct counts 0..total across the horizontal axis.
- */
 export function randomizationChartLayout(width = 720, height = 220, total = 64) {
   const compact = width < 520;
   const pad = Object.freeze({ left: 48, right: 20, top: compact ? 52 : 32, bottom: 48 });
@@ -560,10 +516,6 @@ export function randomizationChartLayout(width = 720, height = 220, total = 64) 
   });
 }
 
-/**
- * View model for the anonymous Model A (80% overlap) vs Model B (Unseen)
- * blind challenge — strictly derived from live baseline runs.
- */
 export function buildBlindChallengeModel(overlap80Result, unseenResult) {
   const aPct = formatPercent(overlap80Result.correctCount, overlap80Result.test.length);
   const bPct = formatPercent(unseenResult.correctCount, unseenResult.test.length);
@@ -601,10 +553,6 @@ export function buildBlindChallengeModel(overlap80Result, unseenResult) {
   });
 }
 
-/**
- * Return the next test index whose prediction changed under same-source
- * exclusion (wrapping around), or null if no predictions changed.
- */
 export function nextChangedTestIndex(audit, currentIndex = -1) {
   if (!audit || !Array.isArray(audit.rows) || audit.changedCount === 0) return null;
   const total = audit.rows.length;
@@ -615,11 +563,6 @@ export function nextChangedTestIndex(audit, currentIndex = -1) {
   return null;
 }
 
-/**
- * Return the first test index whose chosen neighbour comes from the same
- * source and (when audit is provided) changed prediction under same-source
- * exclusion. Falls back to the first same-source neighbour, then 0.
- */
 export function firstLeakingTestIndex(result, audit = null) {
   if (!result || !Array.isArray(result.test)) return 0;
   if (audit && Array.isArray(audit.rows)) {
@@ -639,11 +582,6 @@ export function firstLeakingTestIndex(result, audit = null) {
   return 0;
 }
 
-/**
- * 3-model interactive Detective Challenge ("Can You Catch the Leak?"):
- * anonymous deployment candidates A (80% overlap), B (subtle leak: 0% overlap
- * on Sentinel-2 or 40% overlap on synthetic), and C (clean Unseen split).
- */
 export function buildDetectiveChallengeModel({
   highResult,
   subtleResult,
@@ -699,11 +637,6 @@ export function buildDetectiveChallengeModel({
   });
 }
 
-/**
- * Pure geometry for the interactive bipartite Leakage Flow diagram:
- * left side = 128 training rows (top half: fixed other sources #1..64;
- * bottom half: paired/unseen sources #65..128), right side = 64 test tiles.
- */
 export function flowNodeLayout(width = 720, height = 360) {
   const compact = width < 520;
   const trainX = compact ? 92 : 146;
@@ -754,7 +687,6 @@ export function flowNodeLayout(width = 720, height = 360) {
   });
 }
 
-/** Nearest test tile index on the right column of the Leakage Flow canvas (or -1). */
 export function flowHitTestTestTile(x, y, width = 720, height = 360) {
   const layout = flowNodeLayout(width, height);
   if (x < layout.testX - 110 || x > layout.width) return -1;

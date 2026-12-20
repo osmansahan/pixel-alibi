@@ -33,7 +33,6 @@ export function conditionById(id) {
   return found;
 }
 
-/** Copy the pixels of one rectangular window out of a 20x10 source. */
 export function extractCrop(sourcePixels, rect) {
   if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > SOURCE_WIDTH || rect.y + rect.h > SOURCE_HEIGHT) {
     throw new RangeError("rect must fit inside the 20x10 source image");
@@ -46,7 +45,6 @@ export function extractCrop(sourcePixels, rect) {
   return out;
 }
 
-/** Copy the RGB bytes (3 bytes/px) of one rectangular window out of a 20x10 source. */
 export function extractRgbCrop(sourceRgb, rect) {
   if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > SOURCE_WIDTH || rect.y + rect.h > SOURCE_HEIGHT) {
     throw new RangeError("rect must fit inside the 20x10 source image");
@@ -111,7 +109,6 @@ export function buildSplit(sources, conditionId) {
   });
 }
 
-/** Source-id sets and their intersection, for fairness/separation checks. */
 export function sourceSets(split) {
   const testIds = new Set(split.test.map((e) => e.sourceId));
   const trainIds = new Set(split.train.map((e) => e.sourceId));

@@ -1,12 +1,4 @@
-// Modular UI controller for Pixel Alibi v4 panels:
-//   - Live Theory vs Measurement convergence
-//   - Interactive bipartite Leakage Flow (animated Remove Leakage + click-to-inspect)
-//   - Two-axis Controlled Leakage Stress Test
-//   - Multi-Model & 3-fold EuroSAT 10-Class Land-Cover Experiment
-//   - Source-Level Bootstrap 95% CI & Disjoint Cohort Cross-Check
-//   - 3-Model Detective Checklist & 30-second Guided Tour
-//
-// Security invariant: zero innerHTML anywhere. Every DOM node uses createElement/textContent.
+// Interactive lab panels controller (all DOM nodes built via createElement/textContent, zero innerHTML).
 
 import { computeTheoryConvergence, runSourceBootstrap } from "./stats.mjs";
 import { runLeakageStressSweep, runStressTestPoint } from "./stress.mjs";
@@ -476,7 +468,6 @@ export function createLabPanels(doc, callbacks) {
     table.append(thead, tbody);
     els.realClassTableWrap.replaceChildren(table);
 
-    // 10-class per-class breakdown.
     const cTable = el("table", "live-table");
     const cHead = el("thead");
     const cHr = el("tr");
@@ -733,7 +724,6 @@ export function createLabPanels(doc, callbacks) {
     }
   }
 
-  // Event bindings.
   els.workspaceTabs.querySelectorAll("button").forEach((btn) => {
     btn.addEventListener("click", () => callbacks.onSelectStage(btn.dataset.stage));
   });

@@ -9,7 +9,6 @@ export const PIXEL_VALUES = 64;
 export const MAX_SEED = 4294967295;
 export const MAX_LABEL_ROUND = 100000;
 
-/** Validate a seed/round. Throws RangeError naming the field. */
 export function validateSeed(value, field = "seed") {
   if (typeof value !== "number" || !Number.isInteger(value)) {
     throw new RangeError(`${field} must be a whole number`);
@@ -30,7 +29,6 @@ export function validateLabelRound(value) {
   return value;
 }
 
-/** Label stream seed for a pixel seed + label round. Deterministic. */
 export function labelSeedFor(pixelSeed, labelRound) {
   validateSeed(pixelSeed, "pixelSeed");
   validateLabelRound(labelRound);
@@ -48,7 +46,6 @@ export function randomStream(seed) {
   };
 }
 
-/** 192 source images, each 20x10 pixels with values in 0..63. Labels excluded. */
 export function generatePixels(pixelSeed) {
   validateSeed(pixelSeed, "pixelSeed");
   const value = randomStream(pixelSeed);
@@ -63,7 +60,6 @@ export function generatePixels(pixelSeed) {
   return sources;
 }
 
-/** One independent fair coin-flip label (0/1) per source for a label round. */
 export function generateLabels(pixelSeed, labelRound = 0) {
   const label = randomStream(labelSeedFor(pixelSeed, labelRound));
   const labels = new Uint8Array(SOURCE_COUNT);

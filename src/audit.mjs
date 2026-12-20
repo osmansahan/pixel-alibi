@@ -187,9 +187,6 @@ function roundPct(n, d) {
   return Math.round((n / d) * 10000) / 100;
 }
 
-/**
- * Aggregate per-(seed, condition) audit rows ordered by CONDITIONS.
- */
 export function summarizeAuditBatch(seedRows) {
   const byCondition = new Map(CONDITIONS.map((c) => [c.id, []]));
   for (const row of seedRows) {
@@ -254,9 +251,6 @@ export function summarizeAuditBatch(seedRows) {
   );
 }
 
-/**
- * Format per-(seed, condition) audit rows as RFC-4180 CSV.
- */
 export function formatAuditCsv(seedRows) {
   const header =
     "seed,condition,total,baseline_correct,excluded_correct,placebo_correct,changed_count,baseline_accuracy,excluded_accuracy,placebo_accuracy";

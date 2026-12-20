@@ -20,7 +20,6 @@ export function histogram(pixels, bins = HISTOGRAM_BINS) {
   return hist;
 }
 
-/** Squared Euclidean distance between two histograms. */
 export function squaredDistance(a, b) {
   if (a.length !== b.length) throw new RangeError("histograms must have the same length");
   let d = 0;
@@ -64,10 +63,6 @@ export function nearestNeighbour(queryHist, trainHists) {
   return { trainIndex: bestIndex, distance: best };
 }
 
-/**
- * Predict labels for query histograms.
- * @returns frozen array of {trainIndex, distance, prediction}
- */
 export function predictAll(trainHists, trainLabels, queryHists) {
   if (trainHists.length !== trainLabels.length) {
     throw new RangeError("trainHists and trainLabels must have the same length");

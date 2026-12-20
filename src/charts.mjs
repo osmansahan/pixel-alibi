@@ -1,5 +1,4 @@
-// Zero-dependency Canvas 2D renderers for Pixel Alibi.
-// All coordinate geometry comes from pure helpers in src/ui.mjs.
+// Canvas 2D chart renderers (layout geometry lives in src/ui.mjs).
 
 import { CONDITIONS } from "./split.mjs";
 import {
@@ -232,7 +231,6 @@ export function drawAuditChart(canvas, summary) {
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, layout.width, layout.height);
 
-  // Horizontal grid lines (30%, 40%, 50% chance, 60%, 80%, 100%).
   ctx.font = "12px system-ui, sans-serif";
   ctx.textBaseline = "middle";
   for (const pct of [30, 40, 50, 60, 80, 100]) {
@@ -251,7 +249,6 @@ export function drawAuditChart(canvas, summary) {
     ctx.fillText(`${pct}%`, layout.plotLeft - 8, y);
   }
 
-  // Vertical divider isolating Unseen from same-source conditions.
   ctx.save();
   ctx.strokeStyle = "#cbd5e1";
   ctx.setLineDash([4, 4]);
@@ -261,7 +258,6 @@ export function drawAuditChart(canvas, summary) {
   ctx.stroke();
   ctx.restore();
 
-  // Axes labels.
   ctx.fillStyle = "#334155";
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
@@ -276,7 +272,6 @@ export function drawAuditChart(canvas, summary) {
   ctx.fillText(compact ? "Overlap" : "Same-source overlap", (layout.plotLeft + layout.dividerX) / 2, layout.plotBottom + 32);
   ctx.fillText("Disjoint", layout.unseenX, layout.plotBottom + 32);
 
-  // Wrapped colour-blind-safe legend at top.
   const series = [
     { key: "baselinePct", label: "Baseline", color: "#1757a8", marker: "circle", width: 3.5, dash: [] },
     { key: "placeboPct", label: compact ? "Placebo" : "Placebo excluded", color: "#64748b", marker: "square", width: 2.2, dash: [6, 4] },
@@ -358,7 +353,6 @@ export function drawRandomizationChart(
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, layout.width, layout.height);
 
-  // Baseline axis.
   ctx.strokeStyle = "#d7ccb5";
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -366,7 +360,6 @@ export function drawRandomizationChart(
   ctx.lineTo(layout.plotRight, layout.plotBottom);
   ctx.stroke();
 
-  // Vertical dashed 50% line.
   const chanceX = layout.xForCount(layout.total / 2);
   ctx.save();
   ctx.strokeStyle = "#64748b";
@@ -378,7 +371,6 @@ export function drawRandomizationChart(
   ctx.stroke();
   ctx.restore();
 
-  // X ticks (>= 12px, concise on narrow screens).
   ctx.fillStyle = "#334155";
   ctx.font = "12px system-ui, sans-serif";
   ctx.textAlign = "center";
@@ -430,7 +422,6 @@ export function drawRandomizationChart(
     if (randResult.exclHistogram[i] > maxFreq) maxFreq = randResult.exclHistogram[i];
   }
 
-  // Horizontal max-count reference label.
   ctx.fillStyle = "#5d6b78";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
@@ -456,10 +447,6 @@ export function drawRandomizationChart(
   }
 }
 
-/**
- * Plot live convergence of running coin-flip label means (1..maxRounds)
- * against the closed-form theoretical lines (0.5 + 0.5q and 50%).
- */
 export function drawConvergenceChart(
   canvas,
   conv,
@@ -490,7 +477,6 @@ export function drawConvergenceChart(
   const maxY = 102;
   const yForPct = (pct) => plotB - ((Math.max(minY, Math.min(maxY, pct)) - minY) / (maxY - minY)) * plotH;
 
-  // Horizontal grid lines (>= 12px).
   ctx.strokeStyle = "#ece5d6";
   ctx.lineWidth = 1;
   ctx.fillStyle = "#5d6b78";
@@ -507,7 +493,6 @@ export function drawConvergenceChart(
     ctx.fillText(`${pct}%`, pad.left - 8, y);
   }
 
-  // X ticks (log scale rounds).
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   const xTicks = compact ? [1, 10, 100, 1000] : [1, 5, 10, 50, 100, 500, 1000];
@@ -518,7 +503,6 @@ export function drawConvergenceChart(
   }
   ctx.fillText(compact ? "Label rounds (log)" : "Independent coin-flip label rounds (log scale)", pad.left + plotW / 2, plotB + 26);
 
-  // Dashed theoretical baseline and 50% excluded lines.
   ctx.save();
   ctx.setLineDash([6, 4]);
   ctx.lineWidth = 1.8;
@@ -536,7 +520,6 @@ export function drawConvergenceChart(
   ctx.stroke();
   ctx.restore();
 
-  // Measured cumulative curves with redundant marker shapes.
   const drawCurve = (key, color, dash = []) => {
     ctx.save();
     ctx.strokeStyle = color;
@@ -578,11 +561,6 @@ export function drawConvergenceChart(
   );
 }
 
-/**
- * Interactive bipartite Leakage Flow diagram linking 128 training rows (left)
- * to 64 locked test tiles (right). `progress` in [0, 1] smoothly morphs edges
- * from baseline neighbours to excluded neighbours.
- */
 export function drawLeakageFlow(
   canvas,
   result,
@@ -608,13 +586,11 @@ export function drawLeakageFlow(
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, layout.width, layout.height);
 
-  // Subtle background bands strictly left of the training nodes.
   ctx.fillStyle = "#f4f7fb";
   ctx.fillRect(6, layout.topY - 8, layout.trainX - 12, layout.splitY - layout.topY + 4);
   ctx.fillStyle = "#fff5e8";
   ctx.fillRect(6, layout.splitY + 4, layout.trainX - 12, layout.bottomY - layout.splitY + 6);
 
-  // Column headers & labels (>= 12px, sized cleanly inside bands).
   ctx.font = "bold 12px system-ui, sans-serif";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#334155";
@@ -633,7 +609,6 @@ export function drawLeakageFlow(
 
   const midX = (layout.trainX + layout.testX) / 2;
 
-  // Draw all 64 edges with colour-blind-safe solid vs dashed stroke encoding.
   const drawEdge = (i, isSelected) => {
     const row = audit.rows[i];
     const te = layout.testNodes[i];
@@ -676,14 +651,12 @@ export function drawLeakageFlow(
     drawEdge(selectedTest, true);
   }
 
-  // Training nodes.
   for (let k = 0; k < layout.trainNodes.length; k++) {
     const node = layout.trainNodes[k];
     ctx.fillStyle = node.group === "paired" ? "#d95f06" : "#1757a8";
     ctx.fillRect(node.x - 4, node.y - 1.5, 4, 3);
   }
 
-  // Test nodes with redundant shapes (diamond = flipped after exclusion).
   for (let i = 0; i < layout.testNodes.length; i++) {
     const node = layout.testNodes[i];
     const row = audit.rows[i];
@@ -711,7 +684,6 @@ export function drawLeakageFlow(
     }
   }
 
-  // Selected tile callout on right margin (>= 12px).
   if (selectedTest >= 0 && selectedTest < layout.testNodes.length) {
     const node = layout.testNodes[selectedTest];
     const row = audit.rows[selectedTest];
@@ -722,7 +694,6 @@ export function drawLeakageFlow(
     ctx.fillText(compact ? `#${selectedTest + 1}←#${activeNbr + 1}` : `Tile #${selectedTest + 1} ← #${activeNbr + 1}`, node.x + 9, node.y);
   }
 
-  // Bottom legend (>= 12px).
   drawWrappedLegend(
     ctx,
     compact
@@ -742,7 +713,6 @@ export function drawLeakageFlow(
     16,
   );
 
-  // Live state pill centered at top.
   const activeCorrect = t > 0.5 ? audit.excludedCorrect : audit.baselineCorrect;
   const pct = Math.round((activeCorrect / audit.total) * 10000) / 100;
   const badgeText =
@@ -763,10 +733,6 @@ export function drawLeakageFlow(
   ctx.fillText(badgeText, layout.width / 2, 17);
 }
 
-/**
- * Two-axis Leakage Stress Test plot: accuracy vs leaked source fraction
- * (0%..100%) across overlap curves (80%, 40%, 0%) + Unseen dashed baseline.
- */
 export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, activeOverlap = 80 } = {}) {
   const ctx = canvas.getContext("2d");
   if (!ctx || !sweep) return;
@@ -808,7 +774,6 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
   }
   ctx.fillText(compact ? "Leaked sources (%)" : "Test sources leaked into training (%)", pad.left + plotW / 2, plotB + 28);
 
-  // Dashed Unseen control baseline.
   ctx.save();
   ctx.strokeStyle = "#64748b";
   ctx.setLineDash([5, 4]);
@@ -819,7 +784,6 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
   ctx.stroke();
   ctx.restore();
 
-  // Active leak fraction vertical marker.
   const vx = xForPct(activeLeakPct);
   ctx.save();
   ctx.strokeStyle = "rgba(24, 34, 46, 0.28)";
@@ -882,9 +846,6 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
   drawWrappedLegend(ctx, legendItems, pad.left, w - 10, 14, 18);
 }
 
-/**
- * Histogram of source-level bootstrap accuracy drops (pp) with shaded 95% CI.
- */
 export function drawBootstrapChart(
   canvas,
   boot,
@@ -915,13 +876,11 @@ export function drawBootstrapChart(
   const span = Math.max(1, hi - lo);
   const xFor = (v) => pad.left + ((v - lo) / span) * plotW;
 
-  // Shaded 95% CI band.
   const ciX1 = xFor(boot.dropPP.ciLow);
   const ciX2 = xFor(boot.dropPP.ciHigh);
   ctx.fillStyle = "rgba(124, 58, 237, 0.14)";
   ctx.fillRect(ciX1, pad.top, Math.max(2, ciX2 - ciX1), plotH);
 
-  // Histogram bars.
   for (const bin of hist.bins) {
     const x1 = xFor(bin.low);
     const x2 = xFor(bin.high);
@@ -931,7 +890,6 @@ export function drawBootstrapChart(
     ctx.fillRect(x1 + 1, plotB - barH, Math.max(2, x2 - x1 - 2), barH);
   }
 
-  // Zero-effect dashed line.
   ctx.save();
   ctx.strokeStyle = "#b3261e";
   ctx.setLineDash([5, 4]);
@@ -942,7 +900,6 @@ export function drawBootstrapChart(
   ctx.stroke();
   ctx.restore();
 
-  // Mean solid line.
   ctx.strokeStyle = "#18222e";
   ctx.lineWidth = 2;
   ctx.beginPath();
@@ -950,7 +907,6 @@ export function drawBootstrapChart(
   ctx.lineTo(xFor(boot.dropPP.mean), plotB);
   ctx.stroke();
 
-  // Axis & deduplicated >= 12px labels with generous spacing.
   ctx.strokeStyle = "#d7ccb5";
   ctx.lineWidth = 1;
   ctx.beginPath();

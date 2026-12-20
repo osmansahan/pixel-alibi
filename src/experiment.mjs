@@ -99,7 +99,6 @@ function buildExperiment(sources, { pixelSeed, labelRound, datasetId, rebuildWit
     });
   }
 
-  /** Forecast: test indices whose chosen neighbour is `trainIndex` (pre-flip result). */
   function forecastAffected(result, trainIndex) {
     validateTrainIndex(trainIndex);
     const affected = [];
@@ -137,7 +136,6 @@ function buildExperiment(sources, { pixelSeed, labelRound, datasetId, rebuildWit
     });
   }
 
-  /** New experiment with freshly drawn labels; pixel seed (images) unchanged. */
   function withLabelRound(nextRound) {
     return rebuildWithRound(nextRound);
   }

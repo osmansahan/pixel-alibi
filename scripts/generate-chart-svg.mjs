@@ -1,5 +1,4 @@
-// Generate docs/counterfactual-results.svg from the real 100-seed audit
-// (seeds 1..100, label round 0). Zero dependencies, zero hardcoded numbers.
+// Generate all three SVG charts in docs/ from live deterministic runs.
 // Usage: node scripts/generate-chart-svg.mjs
 import { writeFileSync } from "node:fs";
 import { createExperiment } from "../src/experiment.mjs";
@@ -119,7 +118,6 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" wid
 writeFileSync("docs/counterfactual-results.svg", svg, "utf8");
 console.log("Wrote docs/counterfactual-results.svg", svg.length, "bytes");
 
-// Second SVG: Synthetic (100 seeds) vs Real Sentinel-2 (1,000 label rounds)
 const realBench = runRealSatelliteBenchmark({ labelSeed: 1, rounds: 1000 });
 const realById = new Map(realBench.rows.map((r) => [r.conditionId, r]));
 
@@ -184,7 +182,6 @@ const svgReal = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}"
 writeFileSync("docs/synthetic-vs-real.svg", svgReal, "utf8");
 console.log("Wrote docs/synthetic-vs-real.svg", svgReal.length, "bytes");
 
-// --- Third chart: Real EuroSAT 10-class multi-model leaderboard reversal ---
 const lc = runRealLandCoverExperiment();
 const lc80 = Object.fromEntries(lc.rows.find((r) => r.conditionId === "overlap80").models.map((m) => [m.modelId, m]));
 const lc0 = Object.fromEntries(lc.rows.find((r) => r.conditionId === "overlap0").models.map((m) => [m.modelId, m]));

@@ -135,7 +135,6 @@ export function computeSourcesDigest(sourcesPixels, quantizer = "") {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
-/** JSON stringify with recursively sorted object keys. */
 export function stableStringify(value) {
   if (value === null || typeof value !== "object") return JSON.stringify(value);
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
@@ -152,7 +151,6 @@ function entryRecord(e) {
   };
 }
 
-/** Serialize a runLeakageAudit result into the strict schema-v2 audit block. */
 export function serializeAudit(audit) {
   return {
     protocolVersion: audit.protocolVersion,
@@ -388,7 +386,6 @@ function validateV3Stats(stats) {
   }
 }
 
-/** Structural validation. Throws EvidenceError naming the offending field. */
 export function validateEvidence(ev) {
   if (ev == null || typeof ev !== "object" || Array.isArray(ev)) {
     fail("evidence", "evidence must be a JSON object");
@@ -504,7 +501,6 @@ export function validateEvidence(ev) {
   return ev;
 }
 
-/** Parse evidence JSON text with a size cap. Throws EvidenceError naming the field. */
 export function parseEvidenceText(text, { maxBytes = DEFAULT_MAX_BYTES } = {}) {
   if (typeof text !== "string") fail("file", "evidence file could not be read as text");
   const bytes = new TextEncoder().encode(text).length;

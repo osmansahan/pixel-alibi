@@ -318,10 +318,6 @@ function modelMetaFor(modelId) {
   return found;
 }
 
-/**
- * Predict labels with any supported deterministic model.
- * Strictly receives no test labels.
- */
 export function predictWithModel(
   modelId,
   trainHists,
@@ -378,10 +374,6 @@ function scorePredictions(predictions, testEntries) {
   return correctCount;
 }
 
-/**
- * Evaluate the multi-model suite on one split result (and optionally compare
- * against an Unseen control split to compute leakage inflation).
- */
 export function evaluateModelSuite(
   splitResult,
   {
@@ -474,10 +466,6 @@ export function evaluateModelSuite(
   });
 }
 
-/**
- * Load the 192 bundled Copernicus Sentinel-2 patches with their authentic
- * 10-class EuroSAT land-cover labels (classId 0..9).
- */
 export function loadRealLandCoverSources() {
   const raw = loadRealSatelliteSources();
   return Object.freeze(

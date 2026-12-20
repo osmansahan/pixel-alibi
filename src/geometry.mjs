@@ -16,7 +16,6 @@ export function validateRect(rect, field = "rect") {
   return Object.freeze({ x: rect.x, y: rect.y, w: rect.w, h: rect.h });
 }
 
-/** Intersection rectangle of a and b, or null when they share no pixel. */
 export function intersectionRect(a, b) {
   const x = Math.max(a.x, b.x);
   const y = Math.max(a.y, b.y);
@@ -26,7 +25,6 @@ export function intersectionRect(a, b) {
   return Object.freeze({ x, y, w: right - x, h: bottom - y });
 }
 
-/** Number of pixels shared by two windows of the same source image. */
 export function intersectionPixels(a, b) {
   const hit = intersectionRect(a, b);
   return hit ? hit.w * hit.h : 0;

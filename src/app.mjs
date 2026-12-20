@@ -1,6 +1,4 @@
-// Pixel Alibi interface. All numbers shown here are recomputed live with
-// the modules in src/ — nothing is hard-coded from reference tables.
-// Dynamic DOM content is always built with createElement/textContent (no innerHTML).
+// Live UI controller (all DOM nodes built via createElement/textContent, zero innerHTML).
 
 import { createExperiment, createExperimentFromPixels } from "./experiment.mjs";
 import { CONDITIONS } from "./split.mjs";
@@ -251,7 +249,6 @@ function getCachedBaseline(conditionId) {
   return baselineCache.get(conditionId);
 }
 
-// Live multi-seed reproduction state.
 let activeWorker = null;
 let fallbackTimer = null;
 let batchRunning = false;
@@ -497,10 +494,6 @@ function renderRealVsSynth() {
   table.append(thead, tbody);
   els.realVsSynthTableWrap.replaceChildren(table);
   els.realVsSynthCard.hidden = false;
-}
-
-function renderChallenge() {
-  // Handled jointly by labPanels (3-model Detective Challenge + legacy IDs).
 }
 
 function renderHero() {
@@ -1092,7 +1085,6 @@ function renderAll() {
 
   renderModeChrome();
   renderRealVsSynth();
-  renderChallenge();
   renderHero();
   renderAuditPanel(baselineAudit);
 
@@ -1326,7 +1318,6 @@ function renderImportStatus(badgeClass, badgeText, nodes) {
   els.importResult.replaceChildren(badge, document.createTextNode(" "), ...nodes);
 }
 
-// ---- Mode switcher & Your Own Image upload -------------------------------
 els.labModeTabs.querySelectorAll("button").forEach((btn) => {
   btn.addEventListener("click", () => switchMode(btn.dataset.mode));
 });
@@ -1411,7 +1402,6 @@ els.customImageDropZone.addEventListener("drop", (e) => {
   if (file) handleCustomImageFile(file);
 });
 
-// ---- Blind / 3-Model Detective Challenge ---------------------------------
 function setChallengeChoice(choice) {
   if (isCustomEmpty()) return;
   state.challengeChoice = choice;
@@ -1448,7 +1438,6 @@ els.inspectModelCBtn.addEventListener("click", () => {
   els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
-// ---- Guided presets & hero CTA -------------------------------------------
 els.investigateBtn.addEventListener("click", () => {
   labPanels.closeTour();
   if (isCustomEmpty()) {
@@ -1503,7 +1492,6 @@ for (const preset of GUIDED_PRESETS) {
   els.presetRow.appendChild(btn);
 }
 
-// ---- Audit panel buttons -------------------------------------------------
 els.inspectAffectedBtn.addEventListener("click", () => {
   if (isCustomEmpty() || !baselineAudit) return;
   labPanels.markDetectiveStep("exclude");
@@ -1518,19 +1506,16 @@ els.openAttributionBtn.addEventListener("click", () => {
   els.testGrid.scrollIntoView({ behavior: "smooth", block: "center" });
 });
 
-// ---- Grid view toggle ----------------------------------------------------
 els.gridViewTabs.querySelectorAll("button").forEach((btn) => {
   btn.addEventListener("click", () => setGridView(btn.dataset.view));
 });
 
-// ---- Alternative crop toggle ---------------------------------------------
 els.toggleAltCropBtn.addEventListener("click", () => {
   if (isCustomEmpty() || !baselineAudit) return;
   state.showAltCrop = !state.showAltCrop;
   if (baselineAudit) renderTileAudit(baselineAudit);
 });
 
-// ---- Condition tabs ------------------------------------------------------
 for (const condition of CONDITIONS) {
   const btn = el("button", "", condition.label);
   btn.type = "button";
@@ -1540,7 +1525,6 @@ for (const condition of CONDITIONS) {
   els.conditionTabs.appendChild(btn);
 }
 
-// ---- Seed controls -------------------------------------------------------
 function showSeedError(message) {
   els.seedError.textContent = message;
   els.seedError.hidden = false;
@@ -1606,7 +1590,6 @@ els.redrawBtn.addEventListener("click", () => {
   renderAll();
 });
 
-// ---- Grid keyboard navigation --------------------------------------------
 els.testGrid.addEventListener("keydown", (event) => {
   const tile = event.target.closest(".tile");
   if (!tile) return;
@@ -1642,7 +1625,6 @@ els.gotoForm.addEventListener("submit", (event) => {
 
 els.gotoInput.addEventListener("input", clearGotoError);
 
-// ---- Flip flow -----------------------------------------------------------
 els.flipPreviewBtn.addEventListener("click", () => {
   if (!currentResult || state.flipTrainIndex !== null) return;
   const model = buildInspectorModel(currentResult, state.selectedTest);
@@ -1701,14 +1683,12 @@ els.undoFlipBtn.addEventListener("click", () => {
   els.flipPreviewBtn.focus();
 });
 
-// ---- 1,000-round label randomization -------------------------------------
 els.runRandBtn.addEventListener("click", () => {
   if (isCustomEmpty()) return;
   state.randActive = true;
   renderRandomization({ forceDraw: true });
 });
 
-// ---- Browser 100-seed batch runner ---------------------------------------
 function stopBatchHandles() {
   batchRunToken += 1;
   if (activeWorker) {
@@ -1868,7 +1848,6 @@ els.exportCsvBtn.addEventListener("click", () => {
   );
 });
 
-// ---- Export / verify / tamper demo / share link (Protocol V1/V2/V3) ------
 function currentEvidenceObject() {
   const boot = labPanels.getLatestBootstrapFor({
     mode: state.mode,
@@ -1950,7 +1929,7 @@ els.copyLinkBtn.addEventListener("click", async () => {
       return;
     }
   } catch {
-    // Fallback below.
+    // Clipboard unavailable; display URL below.
   }
   els.copyLinkStatus.textContent = `Copy from address bar: ${url}${state.mode === "custom" ? customNote : ""}`;
 });
@@ -2050,7 +2029,6 @@ els.importInput.addEventListener("change", async () => {
   renderImportStatus("pass", "Verification passed.", nodes);
 });
 
-// ---- Custom split auditor & dual-strategy Leakage Repair -----------------
 function clearSplitAuditError() {
   els.splitAuditError.hidden = true;
   els.splitAuditError.textContent = "";
@@ -2103,7 +2081,6 @@ function runCustomSplitAudit() {
     metricCard("Max overlap", `${report.maxOverlapPct}%`),
   );
 
-  // Source-level visualization chips (leaking sources highlighted first).
   const chips = repair.sourceBreakdown.slice(0, 24).map((g) => {
     const text = g.isShared
       ? `${g.sourceId}: ${g.trainCount} train / ${g.testCount} test${g.maxOverlapPct > 0 ? ` · ${g.maxOverlapPct}% overlap` : " · shared"}`
@@ -2146,7 +2123,6 @@ function runCustomSplitAudit() {
     els.splitAuditPairs.replaceChildren(table);
   }
 
-  // Verified Before vs After Leakage Repair cards.
   const gs = repair.groupSplit;
   const ld = repair.lockedTestDrop;
   const cardA = el("div", "repair-card");
@@ -2333,7 +2309,6 @@ const labPanels = createLabPanels(document, {
   },
 });
 
-// Open the experiment described by the URL (if any) instead of always synthetic seed 1.
 const initial = parseQuery(window.location.search);
 state.stage =
   initial.stage ??
@@ -2352,7 +2327,6 @@ loadExperiment({
 renderAll();
 drawAuditChart(els.auditChartCanvas, latestBatchSummary);
 
-// ---- 3-finding hero quick-jump strip -------------------------------------
 function scrollSmooth(targetEl) {
   if (!targetEl || typeof targetEl.scrollIntoView !== "function") return;
   const reduced =
@@ -2398,7 +2372,6 @@ els.findingReversalBtn.addEventListener("click", () => {
   scrollSmooth($("multiModelCard"));
 });
 
-// ---- Chart Zoom Lightbox, focus trap & Escape keyboard handler -----------
 function getLightboxFocusable() {
   return [...els.chartLightbox.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')];
 }
@@ -2496,7 +2469,6 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-// ---- Keyboard arrow navigation across segmented tab bars -----------------
 function wireSegmentedArrows(container) {
   if (!container) return;
   container.addEventListener("keydown", (event) => {
@@ -2519,7 +2491,6 @@ for (const group of [els.labModeTabs, $("workspaceTabs"), els.conditionTabs, els
   wireSegmentedArrows(group);
 }
 
-// ---- Debounced responsive chart redraw on viewport resize ----------------
 let resizeTimer = null;
 window.addEventListener("resize", () => {
   if (resizeTimer !== null) clearTimeout(resizeTimer);

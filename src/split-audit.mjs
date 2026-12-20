@@ -168,9 +168,6 @@ function normalizeRecord(raw, line, seenSampleIds) {
   return Object.freeze({ sampleId, sourceId, split, rect });
 }
 
-/**
- * Parse CSV or JSON text into validated normalized split records.
- */
 export function parseSplitText(text, { maxBytes = SPLIT_AUDIT_MAX_BYTES, maxRows = SPLIT_AUDIT_MAX_ROWS } = {}) {
   if (typeof text !== "string") fail("input", "split data must be text");
   const bytes = new TextEncoder().encode(text).length;
@@ -241,9 +238,6 @@ function roundPct(n, d) {
   return Math.round((n / d) * 10000) / 100;
 }
 
-/**
- * Audit a normalized split for source reuse and exact overlapping pixel regions.
- */
 export function auditCustomSplit(records) {
   if (!Array.isArray(records) || records.length === 0) {
     fail("rows", "audit requires at least one record");
@@ -390,7 +384,6 @@ function escapeCsvCell(value) {
   return s;
 }
 
-/** Serialize normalized split records back to CSV. */
 export function formatSplitCsv(records) {
   const lines = ["sample_id,source_id,split,x,y,width,height"];
   for (const r of records) {
@@ -410,19 +403,8 @@ export function formatSplitCsv(records) {
 }
 
 /**
- * Dual-strategy verified Leakage Repair:
- *   1. Strategy A (groupSplit): exact minimal-movement dynamic programming
- *      assigning whole sourceId groups to train/test (0% data loss).
- *   2. Strategy B (lockedTestDrop): preserves every original test row untouched
- *      and drops only training rows whose sourceId appears in test.
- * Both repaired splits are re-audited to guarantee zero shared sources and
- * zero overlapping pixels.
- */
-/**
- * Globally optimal minimal-movement source-grouped assignment across all
- * supported inputs (up to SPLIT_AUDIT_MAX_ROWS, no source-count cap).
- * Lexicographically minimizes total moved rows, then |newTestCount - origTestCount|,
- * subject to 1 <= newTestCount <= totalSamples - 1.
+ * Globally optimal minimal-movement source-grouped assignment (lexicographically
+ * minimizes moved rows, then |newTestCount - origTestCount|, with both splits non-empty).
  */
 function solveExactGroupSplit(groups, origTestCount, totalSamples) {
   const strictTrain = [];
