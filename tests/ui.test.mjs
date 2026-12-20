@@ -7,15 +7,20 @@ import {
   ATTRIBUTION_META,
   auditChartLayout,
   buildBlindChallengeModel,
+  buildDetectiveChallengeModel,
   buildInspectorModel,
   buildQuery,
   classifyAttribution,
+  DETECTIVE_STEPS,
   expectedAccuracy,
   firstLeakingTestIndex,
+  flowHitTestTestTile,
+  flowNodeLayout,
   formatClearedFlipNotice,
   formatCount,
   formatPercent,
   GUIDED_PRESETS,
+  GUIDED_TOUR_STEPS,
   heroCopyForRun,
   histogramChartModel,
   nextChangedTestIndex,
@@ -27,6 +32,7 @@ import {
   sourceStripLayout,
   validateSeedInput,
   validateTrainRowInput,
+  WORKSPACE_STAGES,
 } from "../src/ui.mjs";
 import { runLeakageAudit } from "../src/audit.mjs";
 import { squaredDistance } from "../src/predict.mjs";
@@ -317,4 +323,34 @@ test("firstLeakingTestIndex jumps straight to a changed same-source 0%-overlap S
 
   const unseen = satExp.run("unseen");
   assert.equal(firstLeakingTestIndex(unseen, runLeakageAudit(unseen)), 0);
+});
+
+test("v4 workspace stages, guided tour, 3-model detective challenge and flow layout work cleanly", () => {
+  assert.deepEqual([...WORKSPACE_STAGES], ["explore", "investigate", "repair", "all"]);
+  assert.equal(GUIDED_TOUR_STEPS.length, 4);
+  assert.equal(buildQuery({ stage: "explore" }), "");
+  assert.equal(buildQuery({ stage: "repair", mode: "satellite" }), "?mode=satellite&stage=repair");
+  assert.deepEqual({ ...parseQuery("?stage=investigate&mode=satellite") }, { mode: "satellite", stage: "investigate" });
+  assert.deepEqual({ ...parseQuery("?stage=bogus") }, {});
+
+  const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: 0 });
+  const det = buildDetectiveChallengeModel({
+    highResult: satExp.run("overlap80"),
+    subtleResult: satExp.run("overlap0"),
+    cleanResult: satExp.run("unseen"),
+    mode: "satellite",
+  });
+  assert.equal(det.steps.length, DETECTIVE_STEPS.length);
+  assert.match(det.initialFeedback("A"), /Trap!/);
+  assert.match(det.initialFeedback("B"), /Subtle trap!/);
+  assert.match(det.initialFeedback("C"), /Strong instinct/);
+  assert.match(det.verdictForFinalChoice("C", ["inspect", "sources"]), /2\/6/);
+  assert.match(det.verdictForFinalChoice("A", ["inspect"]), /Warning/);
+
+  const layout = flowNodeLayout(720, 360);
+  assert.equal(layout.trainNodes.length, 128);
+  assert.equal(layout.testNodes.length, 64);
+  const t10 = layout.testNodes[10];
+  assert.equal(flowHitTestTestTile(t10.x, t10.y, 720, 360), 10);
+  assert.equal(flowHitTestTestTile(20, t10.y, 720, 360), -1);
 });

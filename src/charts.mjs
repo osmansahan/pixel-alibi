@@ -2,7 +2,12 @@
 // All coordinate geometry comes from pure helpers in src/ui.mjs.
 
 import { CONDITIONS } from "./split.mjs";
-import { auditChartLayout, randomizationChartLayout, sourceStripLayout } from "./ui.mjs";
+import {
+  auditChartLayout,
+  flowNodeLayout,
+  randomizationChartLayout,
+  sourceStripLayout,
+} from "./ui.mjs";
 
 // Deterministic palette: pixel value 0..63 -> hue 155..218.
 function hslToRgb(h, s, l) {
@@ -334,7 +339,7 @@ export function drawRandomizationChart(canvas, randResult) {
   ctx.font = "10.5px system-ui, sans-serif";
   ctx.fillText("Correct predictions out of 64", layout.plotLeft + layout.plotWidth / 2, layout.plotBottom + 26);
 
-  // Legend.
+  // Legend bar.
   ctx.font = "11px system-ui, sans-serif";
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
@@ -390,4 +395,478 @@ export function drawRandomizationChart(canvas, randResult) {
       ctx.fillRect(cx, y, barW, layout.plotBottom - y);
     }
   }
+}
+
+/**
+ * Plot live convergence of running coin-flip label means (1..maxRounds)
+ * against the closed-form theoretical lines (0.5 + 0.5q and 50%).
+ */
+export function drawConvergenceChart(canvas, conv) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const pad = { left: 52, right: 24, top: 30, bottom: 40 };
+  const plotW = w - pad.left - pad.right;
+  const plotH = h - pad.top - pad.bottom;
+  const plotB = h - pad.bottom;
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, w, h);
+
+  if (!conv || !conv.points || conv.points.length === 0) {
+    ctx.fillStyle = "#5d6b78";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Convergence data unavailable on a flipped run.", w / 2, h / 2);
+    return;
+  }
+
+  const maxLog = Math.log10(Math.max(10, conv.maxRounds));
+  const xForRound = (r) => pad.left + (Math.log10(Math.max(1, r)) / maxLog) * plotW;
+  const minY = 30;
+  const maxY = 102;
+  const yForPct = (pct) => plotB - ((Math.max(minY, Math.min(maxY, pct)) - minY) / (maxY - minY)) * plotH;
+
+  // Horizontal grid lines.
+  ctx.strokeStyle = "#ece5d6";
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#5d6b78";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  for (const pct of [40, 50, 60, 70, 80, 90, 100]) {
+    const y = yForPct(pct);
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(w - pad.right, y);
+    ctx.stroke();
+    ctx.fillText(`${pct}%`, pad.left - 8, y);
+  }
+
+  // X ticks (log scale rounds).
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (const r of [1, 5, 10, 50, 100, 500, 1000]) {
+    if (r > conv.maxRounds) continue;
+    const x = xForRound(r);
+    ctx.fillText(String(r), x, plotB + 8);
+  }
+  ctx.fillText("Independent coin-flip label rounds (log scale)", pad.left + plotW / 2, plotB + 23);
+
+  // Dashed theoretical baseline and 50% excluded lines.
+  ctx.save();
+  ctx.setLineDash([6, 4]);
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = "#d95f06";
+  ctx.beginPath();
+  ctx.moveTo(pad.left, yForPct(conv.theoreticalBaselinePct));
+  ctx.lineTo(w - pad.right, yForPct(conv.theoreticalBaselinePct));
+  ctx.stroke();
+
+  ctx.strokeStyle = "#7c3aed";
+  ctx.beginPath();
+  ctx.moveTo(pad.left, yForPct(conv.theoreticalExcludedPct));
+  ctx.lineTo(w - pad.right, yForPct(conv.theoreticalExcludedPct));
+  ctx.stroke();
+  ctx.restore();
+
+  // Measured cumulative curves.
+  const drawCurve = (key, color) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    conv.points.forEach((pt, idx) => {
+      const x = xForRound(pt.round);
+      const y = yForPct(pt[key]);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  };
+  drawCurve("baselinePct", "#1757a8");
+  drawCurve("excludedPct", "#6d28d9");
+
+  // Final dots.
+  const last = conv.points[conv.points.length - 1];
+  for (const [val, color] of [
+    [last.baselinePct, "#1757a8"],
+    [last.excludedPct, "#6d28d9"],
+  ]) {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(xForRound(last.round), yForPct(val), 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Top legend.
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  const items = [
+    ["#1757a8", `Measured baseline (${conv.measuredBaselinePct}%)`],
+    ["#d95f06", `Theory 0.5+0.5q (${conv.theoreticalBaselinePct.toFixed(2)}%)`],
+    ["#6d28d9", `Measured excluded (${conv.measuredExcludedPct}%)`],
+    ["#7c3aed", "Theory excluded (50%)"],
+  ];
+  let lx = pad.left;
+  for (const [color, text] of items) {
+    ctx.fillStyle = color;
+    ctx.fillRect(lx, 10, 10, 10);
+    ctx.fillStyle = "#18222e";
+    ctx.fillText(text, lx + 14, 15);
+    lx += ctx.measureText(text).width + 26;
+  }
+}
+
+/**
+ * Interactive bipartite Leakage Flow diagram linking 128 training rows (left)
+ * to 64 locked test tiles (right). `progress` in [0, 1] smoothly morphs edges
+ * from baseline neighbours to excluded neighbours.
+ */
+export function drawLeakageFlow(canvas, result, audit, { progress = 0, selectedTest = 0 } = {}) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !result || !audit) return;
+  const layout = flowNodeLayout(canvas.width, canvas.height);
+  const t = Math.max(0, Math.min(1, progress));
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, layout.width, layout.height);
+
+  // Subtle background bands.
+  ctx.fillStyle = "#f4f7fb";
+  ctx.fillRect(8, layout.topY - 8, layout.trainX + 6, layout.splitY - layout.topY + 4);
+  ctx.fillStyle = "#fff5e8";
+  ctx.fillRect(8, layout.splitY + 4, layout.trainX + 6, layout.bottomY - layout.splitY + 6);
+
+  // Column headers & labels.
+  ctx.font = "bold 11px system-ui, sans-serif";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#334155";
+  ctx.textAlign = "left";
+  ctx.fillText("TRAINING SET (128)", 12, 16);
+  ctx.fillText("Fixed other (#1–64)", 14, layout.topY + 12);
+  ctx.fillStyle = "#9a4200";
+  ctx.fillText(
+    result.conditionId === "unseen" ? "Unseen sources (#65–128)" : "Paired sources (#65–128)",
+    14,
+    layout.splitY + 18,
+  );
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#334155";
+  ctx.fillText("TEST SET (64 LOCKED)", layout.width - 12, 16);
+
+  const midX = (layout.trainX + layout.testX) / 2;
+
+  // Draw all 64 edges (selected edge last so it pops on top).
+  const drawEdge = (i, isSelected) => {
+    const row = audit.rows[i];
+    const te = layout.testNodes[i];
+    const tr0 = layout.trainNodes[row.originalNeighbour];
+    const tr1 = layout.trainNodes[row.excludedNeighbour];
+    const startY = tr0.y + (tr1.y - tr0.y) * t;
+    const isSameOrig = result.train[row.originalNeighbour].sourceId === result.test[i].sourceId;
+
+    let color;
+    let alpha;
+    if (isSameOrig && row.changed) {
+      color = t > 0.5 ? "#7c3aed" : "#d95f06";
+      alpha = isSelected ? 1 : 0.72;
+    } else if (isSameOrig) {
+      color = t > 0.5 ? "#1d4ed8" : "#ea580c";
+      alpha = isSelected ? 1 : 0.52;
+    } else {
+      color = "#1757a8";
+      alpha = isSelected ? 0.95 : 0.24;
+    }
+
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = isSelected ? 3.2 : isSameOrig ? 1.7 : 1.0;
+    ctx.beginPath();
+    ctx.moveTo(layout.trainX, startY);
+    ctx.bezierCurveTo(midX - 30, startY, midX + 30, te.y, layout.testX, te.y);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  for (let i = 0; i < audit.rows.length; i++) {
+    if (i !== selectedTest) drawEdge(i, false);
+  }
+  if (selectedTest >= 0 && selectedTest < audit.rows.length) {
+    drawEdge(selectedTest, true);
+  }
+
+  // Training nodes.
+  for (let k = 0; k < layout.trainNodes.length; k++) {
+    const node = layout.trainNodes[k];
+    ctx.fillStyle = node.group === "paired" ? "#d95f06" : "#1757a8";
+    ctx.fillRect(node.x - 4, node.y - 1.5, 4, 3);
+  }
+
+  // Test nodes coloured by active correctness/change status.
+  for (let i = 0; i < layout.testNodes.length; i++) {
+    const node = layout.testNodes[i];
+    const row = audit.rows[i];
+    const correctNow = t > 0.5 ? row.excludedCorrect : row.originalCorrect;
+    ctx.fillStyle =
+      i === selectedTest
+        ? "#18222e"
+        : row.changed && t > 0.5
+          ? "#7c3aed"
+          : correctNow
+            ? "#14713c"
+            : "#b3261e";
+    ctx.beginPath();
+    ctx.arc(node.x + 2, node.y, i === selectedTest ? 4.2 : 2.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Selected tile callout on right margin.
+  if (selectedTest >= 0 && selectedTest < layout.testNodes.length) {
+    const node = layout.testNodes[selectedTest];
+    const row = audit.rows[selectedTest];
+    ctx.fillStyle = "#18222e";
+    ctx.textAlign = "left";
+    ctx.font = "bold 11px system-ui, sans-serif";
+    const activeNbr = t > 0.5 ? row.excludedNeighbour : row.originalNeighbour;
+    ctx.fillText(`Tile #${selectedTest + 1} ← #${activeNbr + 1}`, node.x + 10, node.y);
+  }
+
+  // Bottom legend.
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#5d6b78";
+  const legendItems = [
+    ["#d95f06", "Same-source leak"],
+    ["#1757a8", "Different source"],
+    ["#7c3aed", "Flipped after exclusion"],
+  ];
+  let lx = 12;
+  for (const [color, text] of legendItems) {
+    ctx.fillStyle = color;
+    ctx.fillRect(lx, layout.height - 15, 10, 10);
+    ctx.fillStyle = "#18222e";
+    ctx.fillText(text, lx + 14, layout.height - 10);
+    lx += ctx.measureText(text).width + 28;
+  }
+
+  // Live state pill centered at top.
+  const activeCorrect = t > 0.5 ? audit.excludedCorrect : audit.baselineCorrect;
+  const pct = Math.round((activeCorrect / audit.total) * 10000) / 100;
+  const badgeText =
+    t > 0.5
+      ? `EXCLUDED: ${pct}% (${activeCorrect}/${audit.total})`
+      : `BASELINE: ${pct}% (${activeCorrect}/${audit.total})`;
+  ctx.font = "bold 11.5px system-ui, sans-serif";
+  const bw = ctx.measureText(badgeText).width + 18;
+  const bx = (layout.width - bw) / 2;
+  ctx.fillStyle = t > 0.5 ? "#7c3aed" : "#18222e";
+  ctx.fillRect(bx, 6, bw, 20);
+  ctx.fillStyle = "#ffffff";
+  ctx.textAlign = "center";
+  ctx.fillText(badgeText, layout.width / 2, 16);
+}
+
+/**
+ * Two-axis Leakage Stress Test plot: accuracy vs leaked source fraction
+ * (0%..100%) across overlap curves (80%, 40%, 0%) + Unseen dashed baseline.
+ */
+export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, activeOverlap = 80 } = {}) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx || !sweep) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const pad = { left: 52, right: 24, top: 32, bottom: 44 };
+  const plotW = w - pad.left - pad.right;
+  const plotH = h - pad.top - pad.bottom;
+  const plotB = h - pad.bottom;
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, w, h);
+
+  const minY = sweep.numClasses > 2 ? 0 : 25;
+  const maxY = 102;
+  const xForPct = (pct) => pad.left + (pct / 100) * plotW;
+  const yForPct = (pct) => plotB - ((Math.max(minY, Math.min(maxY, pct)) - minY) / (maxY - minY)) * plotH;
+
+  ctx.strokeStyle = "#ece5d6";
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#5d6b78";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  const yTicks = sweep.numClasses > 2 ? [0, 20, 40, 60, 80, 100] : [30, 50, 70, 90, 100];
+  for (const pct of yTicks) {
+    const y = yForPct(pct);
+    ctx.beginPath();
+    ctx.moveTo(pad.left, y);
+    ctx.lineTo(w - pad.right, y);
+    ctx.stroke();
+    ctx.fillText(`${pct}%`, pad.left - 8, y);
+  }
+
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (const pct of [0, 20, 40, 60, 80, 100]) {
+    ctx.fillText(`${pct}%`, xForPct(pct), plotB + 8);
+  }
+  ctx.fillText("Test sources leaked into training (%)", pad.left + plotW / 2, plotB + 25);
+
+  // Dashed Unseen control baseline.
+  ctx.save();
+  ctx.strokeStyle = "#64748b";
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(pad.left, yForPct(sweep.unseenAccuracyPct));
+  ctx.lineTo(w - pad.right, yForPct(sweep.unseenAccuracyPct));
+  ctx.stroke();
+  ctx.restore();
+
+  // Active leak fraction vertical marker.
+  const vx = xForPct(activeLeakPct);
+  ctx.save();
+  ctx.strokeStyle = "rgba(24, 34, 46, 0.28)";
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.moveTo(vx, pad.top);
+  ctx.lineTo(vx, plotB);
+  ctx.stroke();
+  ctx.restore();
+
+  const colorMap = { 80: "#d95f06", 60: "#c2410c", 40: "#1757a8", 20: "#0f7a6d", 0: "#7c3aed" };
+  for (const s of sweep.series) {
+    const color = colorMap[s.overlapPercent] || "#1757a8";
+    const isActive = s.overlapPercent === activeOverlap;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = isActive ? 3.0 : 1.8;
+    ctx.beginPath();
+    s.points.forEach((pt, idx) => {
+      const x = xForPct(pt.leakFractionPct);
+      const y = yForPct(pt.accuracyPct);
+      if (idx === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    for (const pt of s.points) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(xForPct(pt.leakFractionPct), yForPct(pt.accuracyPct), isActive ? 3.6 : 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Legend.
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  let lx = pad.left;
+  for (const s of sweep.series) {
+    const color = colorMap[s.overlapPercent] || "#1757a8";
+    const label = `${s.overlapPercent}% overlap`;
+    ctx.fillStyle = color;
+    ctx.fillRect(lx, 11, 10, 10);
+    ctx.fillStyle = "#18222e";
+    ctx.fillText(label, lx + 14, 16);
+    lx += ctx.measureText(label).width + 26;
+  }
+  ctx.fillStyle = "#64748b";
+  ctx.fillRect(lx, 14, 12, 3);
+  ctx.fillStyle = "#18222e";
+  ctx.fillText(`Unseen (${sweep.unseenAccuracyPct}%)`, lx + 16, 16);
+}
+
+/**
+ * Histogram of source-level bootstrap accuracy drops (pp) with shaded 95% CI.
+ */
+export function drawBootstrapChart(canvas, boot) {
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const pad = { left: 48, right: 24, top: 28, bottom: 42 };
+  const plotW = w - pad.left - pad.right;
+  const plotH = h - pad.top - pad.bottom;
+  const plotB = h - pad.bottom;
+
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, w, h);
+
+  if (!boot || !boot.dropHistogram) {
+    ctx.fillStyle = "#5d6b78";
+    ctx.font = "13px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("Click 'Run 1,000 source bootstraps' to plot 95% CI", w / 2, h / 2);
+    return;
+  }
+
+  const hist = boot.dropHistogram;
+  const lo = Math.min(0, hist.min, boot.dropPP.ciLow);
+  const hi = Math.max(5, hist.max, boot.dropPP.ciHigh);
+  const span = Math.max(1, hi - lo);
+  const xFor = (v) => pad.left + ((v - lo) / span) * plotW;
+
+  // Shaded 95% CI band.
+  const ciX1 = xFor(boot.dropPP.ciLow);
+  const ciX2 = xFor(boot.dropPP.ciHigh);
+  ctx.fillStyle = "rgba(124, 58, 237, 0.14)";
+  ctx.fillRect(ciX1, pad.top, Math.max(2, ciX2 - ciX1), plotH);
+
+  // Histogram bars.
+  for (const bin of hist.bins) {
+    const x1 = xFor(bin.low);
+    const x2 = xFor(bin.high);
+    const barH = (bin.count / Math.max(1, hist.maxCount)) * plotH;
+    const inCi = bin.high >= boot.dropPP.ciLow && bin.low <= boot.dropPP.ciHigh;
+    ctx.fillStyle = inCi ? "#7c3aed" : "#cbd5e1";
+    ctx.fillRect(x1 + 1, plotB - barH, Math.max(2, x2 - x1 - 2), barH);
+  }
+
+  // Zero-effect dashed line.
+  ctx.save();
+  ctx.strokeStyle = "#b3261e";
+  ctx.setLineDash([5, 4]);
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.moveTo(xFor(0), pad.top);
+  ctx.lineTo(xFor(0), plotB);
+  ctx.stroke();
+  ctx.restore();
+
+  // Mean solid line.
+  ctx.strokeStyle = "#18222e";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(xFor(boot.dropPP.mean), pad.top);
+  ctx.lineTo(xFor(boot.dropPP.mean), plotB);
+  ctx.stroke();
+
+  // Axis & labels.
+  ctx.strokeStyle = "#d7ccb5";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad.left, plotB);
+  ctx.lineTo(w - pad.right, plotB);
+  ctx.stroke();
+
+  ctx.fillStyle = "#334155";
+  ctx.font = "11px system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  for (const v of [lo, 0, boot.dropPP.mean, hi]) {
+    ctx.fillText(`${v.toFixed(1)} pp`, xFor(v), plotB + 7);
+  }
+  ctx.fillStyle = "#5d6b78";
+  ctx.fillText("Bootstrap accuracy drop after same-source exclusion (percentage points)", pad.left + plotW / 2, plotB + 24);
+
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#18222e";
+  ctx.fillText(
+    `Mean: ${boot.dropPP.mean.toFixed(2)} pp   ·   95% CI: [${boot.dropPP.ciLow.toFixed(2)}, ${boot.dropPP.ciHigh.toFixed(2)}] pp`,
+    pad.left,
+    14,
+  );
 }

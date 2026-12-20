@@ -9,6 +9,55 @@ export { classifyAttribution, ATTRIBUTION_CLASSES } from "./audit.mjs";
 
 export const GRID_VIEWS = Object.freeze(["accuracy", "attribution"]);
 export const LAB_MODES = Object.freeze(["synthetic", "satellite", "custom"]);
+export const WORKSPACE_STAGES = Object.freeze(["explore", "investigate", "repair", "all"]);
+
+export const GUIDED_TOUR_STEPS = Object.freeze([
+  Object.freeze({
+    id: "flow",
+    title: "1/4 · Watch the leak happen",
+    stage: "explore",
+    mode: "synthetic",
+    conditionId: "overlap80",
+    view: "attribution",
+    summary: "At 80% overlap, coin-flip labels hit 100%. Click 'Remove Leakage' in the flow diagram to watch all 64 connections reroute and accuracy collapse.",
+  }),
+  Object.freeze({
+    id: "satellite0",
+    title: "2/4 · Zero pixel overlap still leaks on real imagery",
+    stage: "explore",
+    mode: "satellite",
+    conditionId: "overlap0",
+    view: "attribution",
+    summary: "On 192 real Sentinel-2 patches at 0% overlap, theory predicts 60.94% and 1,000 rounds measure 60.95% — collapsing to ~50% only after same-source exclusion.",
+  }),
+  Object.freeze({
+    id: "real-class",
+    title: "3/4 · Real 10-class leaderboard reversal",
+    stage: "explore",
+    mode: "satellite",
+    conditionId: "overlap80",
+    view: "attribution",
+    summary: "Scroll to Multi-Model & EuroSAT 10-Class and run the 3-fold test: 1-NN wins at 80% overlap (86.46%) yet drops to last place on unseen scenes (32.81%).",
+  }),
+  Object.freeze({
+    id: "repair",
+    title: "4/4 · Repair the split & verify Evidence V3",
+    stage: "repair",
+    mode: "satellite",
+    conditionId: "overlap0",
+    view: "attribution",
+    summary: "Use exact minimal-movement Leakage Repair (up to 2,000 rows), check source-level bootstrap 95% CIs, and export offline-replayable V3 evidence.",
+  }),
+]);
+
+export const DETECTIVE_STEPS = Object.freeze([
+  Object.freeze({ id: "inspect", label: "Inspect train & test crops" }),
+  Object.freeze({ id: "sources", label: "Check shared source IDs" }),
+  Object.freeze({ id: "flip", label: "Flip a training label" }),
+  Object.freeze({ id: "exclude", label: "Run same-source exclusion" }),
+  Object.freeze({ id: "repair", label: "Repair a leaky split" }),
+  Object.freeze({ id: "reevaluate", label: "Re-evaluate your trust decision" }),
+]);
 
 export const ATTRIBUTION_META = Object.freeze({
   dependent: Object.freeze({
@@ -308,13 +357,18 @@ export function parseQuery(search) {
     out.mode = "satellite";
   }
 
+  const stageText = params.get("stage");
+  if (stageText !== null && WORKSPACE_STAGES.includes(stageText)) {
+    out.stage = stageText;
+  }
+
   return Object.freeze(out);
 }
 
 /**
  * Canonical query string for an experiment state. Defaults (synthetic mode,
- * seed 1, round 1, overlap80, tile 1, no flip, accuracy view) are omitted so
- * the bare URL stays clean.
+ * seed 1, round 1, overlap80, tile 1, no flip, accuracy view, explore stage)
+ * are omitted so the bare URL stays clean.
  */
 export function buildQuery({
   mode = "synthetic",
@@ -324,6 +378,7 @@ export function buildQuery({
   selectedTest = 0,
   flipTrainIndex = null,
   view = "accuracy",
+  stage = "explore",
 } = {}) {
   const params = new URLSearchParams();
   if (mode === "satellite") params.set("mode", "satellite");
@@ -335,6 +390,9 @@ export function buildQuery({
     params.set("flip", String(flipTrainIndex + 1));
   }
   if (view === "attribution") params.set("view", "attribution");
+  if (stage && stage !== "explore" && WORKSPACE_STAGES.includes(stage)) {
+    params.set("stage", stage);
+  }
   const query = params.toString();
   return query ? `?${query}` : "";
 }
@@ -573,4 +631,134 @@ export function firstLeakingTestIndex(result, audit = null) {
     }
   }
   return 0;
+}
+
+/**
+ * 3-model interactive Detective Challenge ("Can You Catch the Leak?"):
+ * anonymous deployment candidates A (80% overlap), B (subtle leak: 0% overlap
+ * on Sentinel-2 or 40% overlap on synthetic), and C (clean Unseen split).
+ */
+export function buildDetectiveChallengeModel({
+  highResult,
+  subtleResult,
+  cleanResult,
+  mode = "synthetic",
+} = {}) {
+  const total = highResult.test.length;
+  const pack = (tag, res) =>
+    Object.freeze({
+      tag,
+      conditionId: res.conditionId,
+      conditionLabel: res.condition.label,
+      accuracy: formatPercent(res.correctCount, total),
+      correctCount: res.correctCount,
+      sameSourceCount: res.sameSourceCount,
+      total,
+    });
+  const modelA = pack("A", highResult);
+  const modelB = pack("B", subtleResult);
+  const modelC = pack("C", cleanResult);
+  const subtleHint =
+    mode === "satellite"
+      ? `same-source crops at 0% pixel overlap (${modelB.sameSourceCount}/${total} same-source neighbours)`
+      : `partial 40% crop overlap (${modelB.sameSourceCount}/${total} same-source neighbours)`;
+
+  const revealBase =
+    `Model A trained on 80% overlapping crops (${modelA.sameSourceCount}/${total} same-source neighbours) → ${modelA.accuracy}. ` +
+    `Model B hid a subtler leak via ${subtleHint} → ${modelB.accuracy}. ` +
+    `Model C used completely unseen sources (${modelC.sameSourceCount}/${total} same-source neighbours) → ${modelC.accuracy}.`;
+
+  return Object.freeze({
+    modelA,
+    modelB,
+    modelC,
+    steps: DETECTIVE_STEPS,
+    initialFeedback(choice) {
+      if (choice === "A") return `Trap! Highest score (${modelA.accuracy}) came from heavy overlap. Follow the checklist below to expose it. ${revealBase}`;
+      if (choice === "B") return `Subtle trap! Even Model B (${modelB.accuracy}) leaked source information. Use the checklist below to trace why. ${revealBase}`;
+      if (choice === "C") return `Strong instinct — Model C (${modelC.accuracy}) is the only honest split. Verify it with the checklist below. ${revealBase}`;
+      return `Best scientific instinct: never trust a headline score before auditing the split. ${revealBase}`;
+    },
+    verdictForFinalChoice(finalChoice, completedSteps = []) {
+      const done = Array.isArray(completedSteps) ? completedSteps.length : 0;
+      const evidenceNote = ` (${done}/${DETECTIVE_STEPS.length} investigative checks completed).`;
+      if (finalChoice === "C") {
+        return `Verified verdict: Model C is the only model evaluated on disjoint sources (${modelC.accuracy}, 0/${total} same-source leaks)${evidenceNote}`;
+      }
+      if (finalChoice === "neither") {
+        return `Sound verdict: with coin-flip labels none of these models prove predictive skill, and only Model C's evaluation is leak-free (${modelC.accuracy})${evidenceNote}`;
+      }
+      return `Warning: Model ${finalChoice} still contains source-reuse leakage (${finalChoice === "A" ? modelA.sameSourceCount : modelB.sameSourceCount}/${total} same-source neighbours). Choose Model C or 'Neither' for a valid evaluation${evidenceNote}`;
+    },
+  });
+}
+
+/**
+ * Pure geometry for the interactive bipartite Leakage Flow diagram:
+ * left side = 128 training rows (top half: fixed other sources #1..64;
+ * bottom half: paired/unseen sources #65..128), right side = 64 test tiles.
+ */
+export function flowNodeLayout(width = 720, height = 360) {
+  const trainX = 112;
+  const testX = width - 112;
+  const topY = 38;
+  const bottomY = height - 30;
+  const gap = 16;
+  const span = bottomY - topY - gap;
+  const halfSpan = span / 2;
+
+  const trainNodes = new Array(TRAIN_COUNT);
+  for (let k = 0; k < 64; k++) {
+    trainNodes[k] = Object.freeze({
+      index: k,
+      x: trainX,
+      y: topY + (k / 63) * halfSpan,
+      group: "base",
+    });
+  }
+  for (let k = 0; k < 64; k++) {
+    trainNodes[64 + k] = Object.freeze({
+      index: 64 + k,
+      x: trainX,
+      y: topY + halfSpan + gap + (k / 63) * halfSpan,
+      group: "paired",
+    });
+  }
+
+  const testNodes = new Array(TEST_COUNT);
+  for (let i = 0; i < TEST_COUNT; i++) {
+    testNodes[i] = Object.freeze({
+      index: i,
+      x: testX,
+      y: topY + (i / 63) * (bottomY - topY),
+    });
+  }
+
+  return Object.freeze({
+    width,
+    height,
+    trainX,
+    testX,
+    topY,
+    bottomY,
+    splitY: topY + halfSpan + gap / 2,
+    trainNodes: Object.freeze(trainNodes),
+    testNodes: Object.freeze(testNodes),
+  });
+}
+
+/** Nearest test tile index on the right column of the Leakage Flow canvas (or -1). */
+export function flowHitTestTestTile(x, y, width = 720, height = 360) {
+  const layout = flowNodeLayout(width, height);
+  if (x < layout.testX - 110 || x > layout.width) return -1;
+  let bestIdx = -1;
+  let bestDist = 14;
+  for (let i = 0; i < layout.testNodes.length; i++) {
+    const d = Math.abs(y - layout.testNodes[i].y);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
 }
