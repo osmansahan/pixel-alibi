@@ -258,8 +258,20 @@ let batchRunning = false;
 let batchRows = [];
 let latestBatchSummary = null;
 let latestBatchRound = null;
+let latestBatchTargetSeeds = 100;
 let latestBatchStatusText = "";
 let lastLightboxTrigger = null;
+
+function formatStaleBatchStatus() {
+  const completedSeeds =
+    (latestBatchSummary && latestBatchSummary[0] && latestBatchSummary[0].seedCount) ||
+    Math.floor(batchRows.length / CONDITIONS.length);
+  const partial = completedSeeds > 0 && completedSeeds < latestBatchTargetSeeds ? "partial " : "";
+  const seedLabel = `${completedSeeds}-seed`;
+  return isCustomEmpty()
+    ? `Showing ${partial}${seedLabel} synthetic results from label round ${latestBatchRound + 1} — active view is custom (no photo loaded yet). Re-run in Synthetic Lab to update.`
+    : `Showing ${partial}${seedLabel} synthetic results from label round ${latestBatchRound + 1} — active view is ${state.mode} (round ${experiment.labelRound + 1}). Re-run to update.`;
+}
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -1035,8 +1047,7 @@ function renderEmptyCustomView() {
   els.flipForecast.hidden = true;
 
   if (latestBatchSummary && !batchRunning) {
-    els.batchStatus.textContent =
-      `Showing 100-seed synthetic results from label round ${latestBatchRound + 1} — active view is custom (no photo loaded yet). Re-run in Synthetic Lab to update.`;
+    els.batchStatus.textContent = formatStaleBatchStatus();
   }
 
   labPanels.update({
@@ -1111,9 +1122,7 @@ function renderAll() {
   renderInspector();
   if (latestBatchSummary && !batchRunning) {
     const stale = state.mode !== "synthetic" || experiment.labelRound !== latestBatchRound;
-    els.batchStatus.textContent = stale
-      ? `Showing 100-seed synthetic results from label round ${latestBatchRound + 1} — active view is ${state.mode} (round ${experiment.labelRound + 1}). Re-run to update.`
-      : latestBatchStatusText;
+    els.batchStatus.textContent = stale ? formatStaleBatchStatus() : latestBatchStatusText;
   }
   const modeLabel =
     state.mode === "satellite"
@@ -1720,9 +1729,7 @@ function finishBatchUi(statusText) {
   els.exportCsvBtn.disabled = batchRows.length === 0;
   latestBatchStatusText = statusText;
   if (latestBatchSummary && (state.mode !== "synthetic" || experiment.labelRound !== latestBatchRound)) {
-    els.batchStatus.textContent = isCustomEmpty()
-      ? `Showing 100-seed synthetic results from label round ${latestBatchRound + 1} — active view is custom (no photo loaded yet). Re-run in Synthetic Lab to update.`
-      : `Showing 100-seed synthetic results from label round ${latestBatchRound + 1} — active view is ${state.mode} (round ${experiment.labelRound + 1}). Re-run to update.`;
+    els.batchStatus.textContent = formatStaleBatchStatus();
   } else {
     els.batchStatus.textContent = statusText;
   }
@@ -1786,6 +1793,7 @@ function startBatchRun(seedCount = 100) {
   batchRows = [];
   latestBatchSummary = null;
   latestBatchRound = null;
+  latestBatchTargetSeeds = seedCount;
   latestBatchStatusText = "";
   els.batchError.hidden = true;
   els.batchError.textContent = "";
@@ -2302,6 +2310,12 @@ const labPanels = createLabPanels(document, {
       view: "accuracy",
     });
     renderAll();
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      const reduced =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+    }
   },
   onSelectTileFromFlow(index) {
     selectTest(index);
@@ -2403,7 +2417,8 @@ document.querySelectorAll("[data-expand-chart]").forEach((btn) => {
     let title = null;
     if (key === "audit") {
       drawAuditChart(els.lightboxCanvas, latestBatchSummary);
-      title = "100-seed counterfactual leakage audit";
+      const batchSeeds = (latestBatchSummary && latestBatchSummary[0] && latestBatchSummary[0].seedCount) || latestBatchTargetSeeds;
+      title = `${batchSeeds}-seed counterfactual leakage audit`;
     } else if (key === "rand") {
       drawRandomizationChart(
         els.lightboxCanvas,

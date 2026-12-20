@@ -552,6 +552,23 @@ footer { color: var(--muted); font-size: 13px; padding: 8px 4px 0; }
   .pair { grid-template-columns: 1fr 1fr; }
   main { padding: 0 12px 40px; }
 }
+@media (max-width: 420px) {
+  .tour-bar {
+    bottom: 6px;
+    padding: 6px 8px;
+    gap: 4px;
+    width: calc(100vw - 12px);
+  }
+  .tour-progress-track { height: 4px; margin-bottom: 2px; }
+  .tour-bar-copy { gap: 1px; font-size: 11.5px; line-height: 1.25; }
+  .tour-copy-short { font-size: 11.5px; line-height: 1.25; }
+  .tour-bar .btn { padding: 4px 6px; font-size: 11.5px; }
+  body.has-tour-bar main { padding-bottom: 112px; }
+  .reversal-pill { padding: 7px 10px; }
+  .reversal-pill strong { font-size: 13.5px; }
+  .reversal-pill span { font-size: 11.5px; }
+  .multimodel-card .panel-sub { font-size: 12.5px; margin-bottom: 8px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
