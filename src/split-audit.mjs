@@ -408,3 +408,169 @@ export function formatSplitCsv(records) {
   }
   return lines.join("\n") + "\n";
 }
+
+/**
+ * Dual-strategy verified Leakage Repair:
+ *   1. Strategy A (groupSplit): exact minimal-movement dynamic programming
+ *      assigning whole sourceId groups to train/test (0% data loss).
+ *   2. Strategy B (lockedTestDrop): preserves every original test row untouched
+ *      and drops only training rows whose sourceId appears in test.
+ * Both repaired splits are re-audited to guarantee zero shared sources and
+ * zero overlapping pixels.
+ */
+export function repairCustomSplit(records) {
+  const before = auditCustomSplit(records);
+  const groupMap = new Map();
+  const maxOverlapBySource = new Map();
+  for (const p of before.overlappingPairs) {
+    const prev = maxOverlapBySource.get(p.sourceId) ?? 0;
+    if (p.overlapPct > prev) maxOverlapBySource.set(p.sourceId, p.overlapPct);
+  }
+  for (const r of records) {
+    if (!groupMap.has(r.sourceId)) {
+      groupMap.set(r.sourceId, { sourceId: r.sourceId, trainCount: 0, testCount: 0, totalCount: 0 });
+    }
+    const g = groupMap.get(r.sourceId);
+    g.totalCount += 1;
+    if (r.split === "train") g.trainCount += 1;
+    else g.testCount += 1;
+  }
+
+  const groups = [...groupMap.values()].sort((a, b) => a.sourceId.localeCompare(b.sourceId));
+  const sourceBreakdown = Object.freeze(
+    groups
+      .map((g) => {
+        const isShared = g.trainCount > 0 && g.testCount > 0;
+        return Object.freeze({
+          ...g,
+          isShared,
+          maxOverlapPct: maxOverlapBySource.get(g.sourceId) ?? 0,
+        });
+      })
+      .sort(
+        (a, b) =>
+          (b.isShared ? 1 : 0) - (a.isShared ? 1 : 0) ||
+          b.maxOverlapPct - a.maxOverlapPct ||
+          b.totalCount - a.totalCount ||
+          a.sourceId.localeCompare(b.sourceId),
+      ),
+  );
+
+  // Strategy A: optimal minimal-movement source-grouped re-split.
+  let groupSplit;
+  if (groups.length < 2) {
+    groupSplit = Object.freeze({
+      feasible: false,
+      reason: "At least two distinct source_id values are required to build a disjoint split.",
+    });
+  } else {
+    let repairedRecords;
+    if (groups.length <= 200 && records.length <= SPLIT_AUDIT_MAX_ROWS) {
+      const total = records.length;
+      const INF = 1e9;
+      let dp = new Int32Array(total + 1).fill(INF);
+      dp[0] = 0;
+      const choices = [];
+      for (let k = 0; k < groups.length; k++) {
+        const g = groups[k];
+        const nextDp = new Int32Array(total + 1).fill(INF);
+        const choice = new Uint8Array(total + 1);
+        for (let t = 0; t <= total; t++) {
+          if (dp[t] >= INF) continue;
+          const keepTrain = dp[t] + g.testCount;
+          if (keepTrain < nextDp[t]) {
+            nextDp[t] = keepTrain;
+            choice[t] = 0;
+          }
+          const nt = t + g.totalCount;
+          if (nt <= total) {
+            const keepTest = dp[t] + g.trainCount;
+            if (keepTest < nextDp[nt]) {
+              nextDp[nt] = keepTest;
+              choice[nt] = 1;
+            }
+          }
+        }
+        dp = nextDp;
+        choices.push(choice);
+      }
+
+      // Every group has totalCount >= 1, so 1 <= t <= total - 1 guarantees >=1 train and >=1 test source.
+      let bestT = -1;
+      let bestMoved = INF;
+      let bestDist = INF;
+      for (let t = 1; t < total; t++) {
+        if (dp[t] >= INF) continue;
+        const dist = Math.abs(t - before.testCount);
+        if (dp[t] < bestMoved || (dp[t] === bestMoved && dist < bestDist)) {
+          bestMoved = dp[t];
+          bestDist = dist;
+          bestT = t;
+        }
+      }
+
+      const testSources = new Set();
+      let curT = bestT;
+      for (let k = groups.length - 1; k >= 0; k--) {
+        if (choices[k][curT] === 1) {
+          testSources.add(groups[k].sourceId);
+          curT -= groups[k].totalCount;
+        }
+      }
+      repairedRecords = Object.freeze(
+        records.map((r) =>
+          Object.freeze({
+            sampleId: r.sampleId,
+            sourceId: r.sourceId,
+            split: testSources.has(r.sourceId) ? "test" : "train",
+            rect: Object.freeze({ ...r.rect }),
+          }),
+        ),
+      );
+    } else {
+      repairedRecords = suggestGroupSplit(records);
+    }
+
+    const after = auditCustomSplit(repairedRecords);
+    let movedCount = 0;
+    for (let i = 0; i < records.length; i++) {
+      if (repairedRecords[i].split !== records[i].split) movedCount += 1;
+    }
+    groupSplit = Object.freeze({
+      feasible: true,
+      records: repairedRecords,
+      report: after,
+      movedCount,
+      keptInPlaceCount: records.length - movedCount,
+      droppedCount: 0,
+      retentionPct: 100,
+    });
+  }
+
+  // Strategy B: locked-test minimal-drop cleanup (drop only leaking train rows).
+  const testSourceSet = new Set(records.filter((r) => r.split === "test").map((r) => r.sourceId));
+  const keptRecords = Object.freeze(
+    records.filter((r) => r.split === "test" || !testSourceSet.has(r.sourceId)),
+  );
+  const droppedCount = records.length - keptRecords.length;
+  const remainingTrain = keptRecords.filter((r) => r.split === "train").length;
+  let lockedTestDrop;
+  if (remainingTrain === 0) {
+    lockedTestDrop = Object.freeze({
+      feasible: false,
+      reason: "Every training source also appears in test; use the source-grouped re-split instead.",
+    });
+  } else {
+    const after = auditCustomSplit(keptRecords);
+    lockedTestDrop = Object.freeze({
+      feasible: true,
+      records: keptRecords,
+      report: after,
+      movedCount: 0,
+      droppedCount,
+      retentionPct: roundPct(keptRecords.length, records.length),
+    });
+  }
+
+  return Object.freeze({ before, sourceBreakdown, groupSplit, lockedTestDrop });
+}

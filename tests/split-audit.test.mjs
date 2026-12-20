@@ -4,6 +4,7 @@ import {
   auditCustomSplit,
   formatSplitCsv,
   parseSplitText,
+  repairCustomSplit,
   SAMPLE_SPLITS,
   SplitAuditError,
   suggestGroupSplit,
@@ -94,4 +95,51 @@ test("parseSplitText and auditCustomSplit reject malformed inputs clearly", () =
     () => auditCustomSplit(parseSplitText("sample_id,source_id,split,x,y,width,height\n1,s1,train,0,0,10,10")),
     (err) => err instanceof SplitAuditError && err.field === "split",
   );
+});
+
+test("repairCustomSplit finds minimal-movement group split and locked-test drop cleanup", () => {
+  const leaky = parseSplitText(SAMPLE_SPLITS.leaky);
+  const repair = repairCustomSplit(leaky);
+  assert.equal(repair.sourceBreakdown[0].isShared, true);
+  assert.equal(repair.sourceBreakdown[0].maxOverlapPct, 80);
+
+  // Strategy A: optimal DP moves exactly 4 rows (global minimum for 4 balanced 1:1 shared scenes), 100% kept.
+  assert.equal(repair.groupSplit.feasible, true);
+  assert.equal(repair.groupSplit.movedCount, 4);
+  assert.equal(repair.groupSplit.droppedCount, 0);
+  assert.equal(repair.groupSplit.retentionPct, 100);
+  assert.equal(repair.groupSplit.report.sharedSourceTestCount, 0);
+  assert.equal(repair.groupSplit.report.overlappingTestCount, 0);
+
+  // Strategy B: locked-test drop leaves all 8 test rows untouched, drops 4 leaking train rows (75% retained).
+  assert.equal(repair.lockedTestDrop.feasible, true);
+  assert.equal(repair.lockedTestDrop.droppedCount, 4);
+  assert.equal(repair.lockedTestDrop.retentionPct, 75);
+  assert.equal(repair.lockedTestDrop.report.testCount, 8);
+  assert.equal(repair.lockedTestDrop.report.sharedSourceTestCount, 0);
+
+  // Asymmetric source: 9 train rows + 1 test row in s1 -> DP moves ONLY 1 row (to train) instead of 9!
+  const asym = parseSplitText([
+    "sample_id,source_id,split,x,y,width,height",
+    ...Array.from({ length: 9 }, (_, i) => `t${i},s1,train,${i * 5},0,20,20`),
+    "q1,s1,test,2,0,20,20",
+    "q2,s2,test,0,0,20,20",
+    "q3,s2,test,30,0,20,20",
+  ].join("\n"));
+  const asymRepair = repairCustomSplit(asym);
+  assert.equal(asymRepair.groupSplit.movedCount, 1);
+  assert.equal(asymRepair.groupSplit.report.sharedSourceTestCount, 0);
+
+  // When every training source also appears in test, locked-test drop reports infeasible honestly.
+  const allShared = parseSplitText([
+    "sample_id,source_id,split,x,y,width,height",
+    "a1,s1,train,0,0,10,10",
+    "a2,s1,test,2,0,10,10",
+    "b1,s2,train,0,0,10,10",
+    "b2,s2,test,2,0,10,10",
+  ].join("\n"));
+  const sharedRepair = repairCustomSplit(allShared);
+  assert.equal(sharedRepair.groupSplit.feasible, true);
+  assert.equal(sharedRepair.groupSplit.report.sharedSourceTestCount, 0);
+  assert.equal(sharedRepair.lockedTestDrop.feasible, false);
 });
