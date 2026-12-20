@@ -1752,11 +1752,12 @@ function runFallbackBatch(seedCount, labelRound, token) {
     if (!batchRunning || token !== batchRunToken) return;
     try {
       const end = Math.min(seedCount, seed + 1);
+      const stepRows = [];
       for (; seed <= end; seed++) {
         const exp = createExperiment({ pixelSeed: seed, labelRound });
         for (const condition of CONDITIONS) {
           const audit = runLeakageAudit(exp.run(condition.id));
-          batchRows.push({
+          stepRows.push({
             seed,
             conditionId: condition.id,
             total: audit.total,
@@ -1767,6 +1768,7 @@ function runFallbackBatch(seedCount, labelRound, token) {
           });
         }
       }
+      batchRows.push(...stepRows);
       const completed = seed - 1;
       const summary = summarizeAuditBatch(batchRows);
       applyBatchProgress(completed, seedCount, summary, labelRound);
@@ -1802,6 +1804,8 @@ function startBatchRun(seedCount = 100) {
   els.exportCsvBtn.disabled = true;
   els.batchProgress.max = seedCount;
   els.batchProgress.value = 0;
+  renderBatchTable(null);
+  drawAuditChart(els.auditChartCanvas, null);
 
   const labelRound = experiment.labelRound;
   els.batchStatus.textContent = `Starting ${seedCount} synthetic experiments (label round ${labelRound + 1})...`;
@@ -1813,6 +1817,7 @@ function startBatchRun(seedCount = 100) {
       worker.onmessage = ({ data }) => {
         if (!batchRunning || token !== batchRunToken) return;
         if (data.type === "progress") {
+          batchRows = data.rows;
           applyBatchProgress(data.completed, data.total, data.summary, labelRound);
         } else if (data.type === "complete") {
           batchRows = data.rows;
@@ -2417,8 +2422,8 @@ document.querySelectorAll("[data-expand-chart]").forEach((btn) => {
     let title = null;
     if (key === "audit") {
       drawAuditChart(els.lightboxCanvas, latestBatchSummary);
-      const batchSeeds = (latestBatchSummary && latestBatchSummary[0] && latestBatchSummary[0].seedCount) || latestBatchTargetSeeds;
-      title = `${batchSeeds}-seed counterfactual leakage audit`;
+      const batchSeeds = latestBatchSummary?.[0]?.seedCount;
+      title = batchSeeds ? `${batchSeeds}-seed counterfactual leakage audit` : "Counterfactual leakage audit";
     } else if (key === "rand") {
       drawRandomizationChart(
         els.lightboxCanvas,

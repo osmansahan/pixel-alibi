@@ -705,8 +705,13 @@ export function createLabPanels(doc, callbacks) {
       if (targetEl) {
         activeTourTargetEl = targetEl;
         targetEl.classList.add("tour-highlight");
-        if (typeof targetEl.scrollIntoView === "function") {
-          targetEl.scrollIntoView({
+        const highlights = els.realClassHighlights;
+        const narrow = doc.defaultView?.matchMedia?.("(max-width: 640px)")?.matches;
+        const scrollTarget = step.id === "real-class" && narrow && highlights?.childElementCount
+          ? highlights
+          : targetEl;
+        if (typeof scrollTarget.scrollIntoView === "function") {
+          scrollTarget.scrollIntoView({
             behavior: prefersReducedMotion() ? "auto" : "smooth",
             block: "start",
           });

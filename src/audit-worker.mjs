@@ -39,6 +39,7 @@ self.onmessage = ({ data = {} } = {}) => {
           completed: seed,
           total: seedCount,
           summary: summarizeAuditBatch(rows),
+          rows,
         });
       }
     }
