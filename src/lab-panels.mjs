@@ -53,6 +53,7 @@ export function createLabPanels(doc, callbacks) {
     guidedTourBar: $("guidedTourBar"),
     tourStepTitle: $("tourStepTitle"),
     tourStepText: $("tourStepText"),
+    tourStepShort: $("tourStepShort"),
     tourProgressFill: $("tourProgressFill"),
     tourPrevBtn: $("tourPrevBtn"),
     tourNextBtn: $("tourNextBtn"),
@@ -78,6 +79,7 @@ export function createLabPanels(doc, callbacks) {
     multiModelSummary: $("multiModelSummary"),
     multiModelTableWrap: $("multiModelTableWrap"),
     realClassCardBody: $("realClassCardBody"),
+    realClassHighlights: $("realClassHighlights"),
     realClassSummary: $("realClassSummary"),
     realClassTableWrap: $("realClassTableWrap"),
     realClassPerClassDetails: $("realClassPerClassDetails"),
@@ -395,8 +397,33 @@ export function createLabPanels(doc, callbacks) {
     }
     const res = cachedRealClass;
     const rev = res.leaderboardReversal;
+    const overlap80Row = res.rows.find((row) => row.conditionId === "overlap80");
     const unseenRow = res.rows.find((row) => row.conditionId === "unseen");
     const unseenRandom = unseenRow ? unseenRow.models.find((m) => m.modelId === "random") : null;
+    if (els.realClassHighlights && rev && rev.detected) {
+      const o80Knn5 = overlap80Row ? overlap80Row.models.find((m) => m.modelId === "knn5") : null;
+      const leakyPill = el("div", "reversal-pill reversal-pill-leaky");
+      leakyPill.append(
+        el("strong", "", `80% overlap: ${rev.leakyWinner.shortLabel} leads · ${rev.leakyWinner.accuracyPct}%`),
+        el(
+          "span",
+          "",
+          o80Knn5
+            ? `${o80Knn5.shortLabel}: ${o80Knn5.accuracyPct}% · same-source crops inflate 1-NN`
+            : "Same-source crops inflate 1-NN",
+        ),
+      );
+      const cleanPill = el("div", "reversal-pill reversal-pill-clean");
+      cleanPill.append(
+        el("strong", "", `Unseen source images: ${rev.unseenWinner.shortLabel} leads · ${rev.unseenWinner.accuracyPct}%`),
+        el(
+          "span",
+          "",
+          `${rev.leakyWinner.shortLabel} drops to ${rev.leakyWinnerOnUnseen.accuracyPct}% — last among 4 learned classifiers${unseenRandom ? ` (random floor ${unseenRandom.accuracyPct}%)` : ""}`,
+        ),
+      );
+      els.realClassHighlights.replaceChildren(leakyPill, cleanPill);
+    }
     if (rev && rev.detected) {
       const randomFloorNote = unseenRandom
         ? ` (above only the ${unseenRandom.accuracyPct}% random-guess floor; `
@@ -635,6 +662,9 @@ export function createLabPanels(doc, callbacks) {
     els.guidedTourBar.hidden = false;
     els.tourStepTitle.textContent = step.title;
     els.tourStepText.textContent = step.summary;
+    if (els.tourStepShort) {
+      els.tourStepShort.textContent = step.shortSummary || step.summary;
+    }
     if (els.tourProgressFill) {
       els.tourProgressFill.style.width = `${Math.round(((tourIndex + 1) / GUIDED_TOUR_STEPS.length) * 100)}%`;
     }

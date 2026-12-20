@@ -21,54 +21,6 @@
 </header>
 
 <main>
-  <section class="panel mode-bar" aria-label="Dataset mode">
-    <div class="mode-bar-top">
-      <div class="segmented mode-tabs" id="labModeTabs" role="group" aria-label="Experiment dataset mode">
-        <button type="button" data-mode="synthetic" aria-pressed="true">Synthetic Lab (deterministic)</button>
-        <button type="button" data-mode="satellite" aria-pressed="false">Real Satellite Lab (192 Sentinel-2)</button>
-        <button type="button" data-mode="custom" aria-pressed="false">Your Own Image</button>
-      </div>
-    </div>
-    <p class="control-note" id="labModeBanner">Deterministic synthetic imagery (192 × 20×10 sources, pure coin-flip labels). Supports full V1/V2 seed-replay evidence files and 100-seed reproduction.</p>
-    <div class="custom-upload-box" id="customImageDropZone" hidden>
-      <p class="control-note"><strong>Your Own Image (100% local, never uploaded):</strong> drop or pick any PNG, JPG or WebP (≥ 80×40 px). <strong>Scientific caveat:</strong> slicing one photograph into 192 regional strips does <em>not</em> create 192 independent sources — regions from one photo share scene lighting and colours. For independent real-world scenes, use <em>Real Satellite Lab</em>.</p>
-      <div class="btn-row">
-        <button type="button" class="btn btn-primary btn-small" id="customImageBtn">Choose image file</button>
-        <span id="customImageStatus" class="control-note" aria-live="polite">No image loaded yet.</span>
-        <input type="file" id="customImageInput" accept="image/png,image/jpeg,image/webp" hidden>
-      </div>
-    </div>
-  </section>
-
-  <section class="panel workspace-bar" aria-label="Workspace navigation">
-    <div class="workspace-bar-top">
-      <div class="segmented workspace-tabs" id="workspaceTabs" role="group" aria-label="Lab workflow stages">
-        <button type="button" data-stage="explore" aria-pressed="true">1. Explore</button>
-        <button type="button" data-stage="investigate" aria-pressed="false">2. Investigate</button>
-        <button type="button" data-stage="repair" aria-pressed="false">3. Repair &amp; Verify</button>
-        <button type="button" data-stage="all" aria-pressed="false">Full Lab</button>
-      </div>
-      <div class="workspace-utils">
-        <button type="button" class="btn btn-small btn-primary" id="guidedTourBtn">30s Guided Tour</button>
-        <button type="button" class="btn btn-small btn-ghost" id="resetAllBtn">Reset to start</button>
-      </div>
-    </div>
-    <div class="tour-bar" id="guidedTourBar" role="region" aria-label="Guided tour controls" aria-live="polite" hidden>
-      <div class="tour-bar-copy">
-        <div class="tour-progress-track" aria-hidden="true">
-          <div class="tour-progress-fill" id="tourProgressFill"></div>
-        </div>
-        <strong id="tourStepTitle"></strong>
-        <span id="tourStepText"></span>
-      </div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-small" id="tourPrevBtn">Previous</button>
-        <button type="button" class="btn btn-small btn-primary" id="tourNextBtn">Next &rarr;</button>
-        <button type="button" class="btn btn-small btn-ghost" id="tourCloseBtn">Close (Esc)</button>
-      </div>
-    </div>
-  </section>
-
   <section class="hero">
     <p class="eyebrow">An interactive laboratory for detecting, measuring, explaining and repairing data leakage</p>
     <h1 id="heroTitle">
@@ -76,7 +28,12 @@
       Completely random labels.<br>
       <span class="hero-question" id="heroQuestion">Can you find the leak?</span>
     </h1>
-    <p class="lede">Every image below gets a fair coin-flip label and a 64-bin colour histogram classifier. Remove one unrelated row and accuracy holds; remove the same source image and the score collapses.</p>
+    <p class="lede">Every image gets a fair coin-flip label and a 64-bin colour histogram classifier. Remove an unrelated row and accuracy holds; remove the same source image and the score collapses.</p>
+
+    <div class="hero-actions">
+      <button type="button" class="btn btn-primary" id="guidedTourBtn">Start guided tour</button>
+      <button type="button" class="btn" id="investigateBtn">Investigate the leak &rarr;</button>
+    </div>
 
     <div class="findings-strip" role="group" aria-label="Three headline findings">
       <button type="button" class="finding-card" id="findingRandomBtn">
@@ -87,19 +44,13 @@
       <button type="button" class="finding-card finding-card-sat" id="findingZeroBtn">
         <span class="finding-kicker">Sentinel-2 &middot; 0% overlap</span>
         <strong>Zero shared pixels. Still leaking.</strong>
-        <span class="finding-cta">Compare theory vs 1,000 rounds &rarr;</span>
+        <span class="finding-cta">Open Sentinel-2 0%-overlap proof &rarr;</span>
       </button>
       <button type="button" class="finding-card finding-card-rev" id="findingReversalBtn">
         <span class="finding-kicker">EuroSAT 10-class &middot; 4 learned models</span>
         <strong>The #1 model drops to last among learned classifiers.</strong>
         <span class="finding-cta">See leaderboard reversal &rarr;</span>
       </button>
-    </div>
-
-    <div class="hero-actions">
-      <button type="button" class="btn btn-primary" id="investigateBtn">Investigate the leak &rarr;</button>
-      <button type="button" class="btn btn-satellite" id="realZeroOverlapBtn">Real Sentinel-2: 0% overlap leak &rarr;</button>
-      <div class="preset-row" id="presetRow" role="group" aria-label="Guided scenarios"></div>
     </div>
 
     <div class="stat-row">
@@ -126,6 +77,56 @@
       </div>
     </div>
   </section>
+
+  <section class="panel lab-controls-bar" aria-label="Experiment dataset and workspace controls">
+    <div class="mode-bar-top">
+      <div class="segmented mode-tabs" id="labModeTabs" role="group" aria-label="Experiment dataset mode">
+        <button type="button" data-mode="synthetic" aria-pressed="true">Synthetic Lab (deterministic)</button>
+        <button type="button" data-mode="satellite" aria-pressed="false">Real Satellite Lab (192 Sentinel-2)</button>
+        <button type="button" data-mode="custom" aria-pressed="false">Your Own Image</button>
+      </div>
+    </div>
+    <p class="control-note" id="labModeBanner">Deterministic synthetic imagery (192 × 20×10 sources, pure coin-flip labels). Supports full V1/V2 seed-replay evidence files and 100-seed reproduction.</p>
+    <div class="custom-upload-box" id="customImageDropZone" hidden>
+      <p class="control-note"><strong>Your Own Image (100% local, never uploaded):</strong> drop or pick any PNG, JPG or WebP (≥ 80×40 px). <strong>Scientific caveat:</strong> slicing one photograph into 192 regional strips does <em>not</em> create 192 independent sources — regions from one photo share scene lighting and colours. For independent real-world scenes, use <em>Real Satellite Lab</em>.</p>
+      <div class="btn-row">
+        <button type="button" class="btn btn-primary btn-small" id="customImageBtn">Choose image file</button>
+        <span id="customImageStatus" class="control-note" aria-live="polite">No image loaded yet.</span>
+        <input type="file" id="customImageInput" accept="image/png,image/jpeg,image/webp" hidden>
+      </div>
+    </div>
+    <div class="workspace-bar-top">
+      <div class="segmented workspace-tabs" id="workspaceTabs" role="group" aria-label="Lab workflow stages">
+        <button type="button" data-stage="explore" aria-pressed="true">1. Explore</button>
+        <button type="button" data-stage="investigate" aria-pressed="false">2. Investigate</button>
+        <button type="button" data-stage="repair" aria-pressed="false">3. Repair &amp; Verify</button>
+        <button type="button" data-stage="all" aria-pressed="false">Full Lab</button>
+      </div>
+      <div class="workspace-utils">
+        <button type="button" class="btn btn-small btn-ghost" id="resetAllBtn">Reset to start</button>
+      </div>
+    </div>
+    <details class="presets-disclosure">
+      <summary>Guided scenarios (5 quick presets)</summary>
+      <div class="preset-row" id="presetRow" role="group" aria-label="Guided scenarios"></div>
+    </details>
+  </section>
+
+  <div class="tour-bar" id="guidedTourBar" role="region" aria-label="Guided tour controls" aria-live="polite" hidden>
+    <div class="tour-bar-copy">
+      <div class="tour-progress-track" aria-hidden="true">
+        <div class="tour-progress-fill" id="tourProgressFill"></div>
+      </div>
+      <strong id="tourStepTitle"></strong>
+      <span id="tourStepText" class="tour-copy-full"></span>
+      <span id="tourStepShort" class="tour-copy-short"></span>
+    </div>
+    <div class="btn-row">
+      <button type="button" class="btn btn-small" id="tourPrevBtn">Previous</button>
+      <button type="button" class="btn btn-small btn-primary" id="tourNextBtn">Next &rarr;</button>
+      <button type="button" class="btn btn-small btn-ghost" id="tourCloseBtn">Close (Esc)</button>
+    </div>
+  </div>
 
   <section class="panel real-vs-synth-card" id="realVsSynthCard" aria-labelledby="realVsSynthHeading" hidden>
     <div class="panel-head">
@@ -237,6 +238,7 @@
       <button type="button" class="btn" id="runMultiModelBtn">Compare 5 models on active split</button>
     </div>
     <div id="realClassCardBody" hidden>
+      <div class="reversal-highlights" id="realClassHighlights" aria-live="polite"></div>
       <p class="audit-summary reversal-callout" id="realClassSummary" aria-live="polite"></p>
       <div class="table-wrap" id="realClassTableWrap"></div>
       <details class="reference" id="realClassPerClassDetails">
@@ -596,10 +598,10 @@
         <h2 id="lightboxTitle">Chart detail</h2>
         <button type="button" class="btn btn-small" id="lightboxCloseBtn">Close (Esc)</button>
       </div>
-      <div class="chart-lightbox-scroll">
+      <div class="chart-lightbox-scroll" id="lightboxScroll" tabindex="0" role="region" aria-label="Scrollable expanded chart — use Left and Right arrow keys to pan horizontally">
         <canvas id="lightboxCanvas" width="960" height="440" data-fixed-size="true" class="chart-canvas" role="img" aria-label="Expanded chart detail view"></canvas>
       </div>
-      <p class="control-note">Scroll horizontally on narrow screens to inspect full-width detail.</p>
+      <p class="control-note">Use Left/Right arrow keys or scroll horizontally on narrow screens to inspect full-width detail.</p>
     </div>
   </div>
 

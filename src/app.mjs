@@ -71,13 +71,13 @@ const els = {
   heroScoreLine: $("heroScoreLine"),
   heroQuestion: $("heroQuestion"),
   investigateBtn: $("investigateBtn"),
-  realZeroOverlapBtn: $("realZeroOverlapBtn"),
   findingRandomBtn: $("findingRandomBtn"),
   findingZeroBtn: $("findingZeroBtn"),
   findingReversalBtn: $("findingReversalBtn"),
   chartLightbox: $("chartLightbox"),
   lightboxTitle: $("lightboxTitle"),
   lightboxCloseBtn: $("lightboxCloseBtn"),
+  lightboxScroll: $("lightboxScroll"),
   lightboxCanvas: $("lightboxCanvas"),
   presetRow: $("presetRow"),
   challengeAccA: $("challengeAccA"),
@@ -1441,29 +1441,11 @@ els.inspectModelCBtn.addEventListener("click", () => {
 
 // ---- Guided presets & hero CTA -------------------------------------------
 els.investigateBtn.addEventListener("click", () => {
+  labPanels.closeTour();
   state.stage = "investigate";
   renderAll();
   els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
   els.auditPanel.focus({ preventScroll: true });
-});
-
-els.realZeroOverlapBtn.addEventListener("click", () => {
-  labPanels.closeTour();
-  const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: 0 });
-  const satRes = satExp.run("overlap0");
-  const satAudit = runLeakageAudit(satRes);
-  const leakingTile = firstLeakingTestIndex(satRes, satAudit);
-  loadExperiment({
-    mode: "satellite",
-    pixelSeed: 1,
-    labelRound: 0,
-    conditionId: "overlap0",
-    selectedTest: leakingTile,
-    flipTrainIndex: null,
-    view: "attribution",
-  });
-  state.stage = "explore";
-  renderAll();
 });
 
 els.inspectRealZeroBtn.addEventListener("click", () => {
@@ -2360,8 +2342,20 @@ els.findingRandomBtn.addEventListener("click", () => {
 
 els.findingZeroBtn.addEventListener("click", () => {
   labPanels.closeTour();
+  const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: 0 });
+  const satRes = satExp.run("overlap0");
+  const satAudit = runLeakageAudit(satRes);
+  const leakingTile = firstLeakingTestIndex(satRes, satAudit);
   state.stage = "explore";
-  loadExperiment({ mode: "satellite", pixelSeed: 1, labelRound: 0, conditionId: "overlap0", selectedTest: 0, view: "attribution" });
+  loadExperiment({
+    mode: "satellite",
+    pixelSeed: 1,
+    labelRound: 0,
+    conditionId: "overlap0",
+    selectedTest: leakingTile,
+    flipTrainIndex: null,
+    view: "attribution",
+  });
   renderAll();
   scrollSmooth($("theoryCard"));
 });
@@ -2374,10 +2368,17 @@ els.findingReversalBtn.addEventListener("click", () => {
   scrollSmooth($("multiModelCard"));
 });
 
-// ---- Chart Zoom Lightbox & Escape keyboard handler -----------------------
+// ---- Chart Zoom Lightbox, focus trap & Escape keyboard handler -----------
+function getLightboxFocusable() {
+  return [...els.chartLightbox.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')];
+}
+
 function closeLightbox() {
   if (els.chartLightbox.hidden) return;
   els.chartLightbox.hidden = true;
+  if (document.body && document.body.classList) {
+    document.body.classList.remove("lightbox-open");
+  }
   if (lastLightboxTrigger && typeof lastLightboxTrigger.focus === "function") {
     lastLightboxTrigger.focus();
   }
@@ -2404,9 +2405,32 @@ document.querySelectorAll("[data-expand-chart]").forEach((btn) => {
     }
     els.lightboxTitle.textContent = title || "Chart detail";
     els.chartLightbox.hidden = false;
+    if (document.body && document.body.classList) {
+      document.body.classList.add("lightbox-open");
+    }
+    if (els.lightboxScroll) els.lightboxScroll.scrollLeft = 0;
     els.lightboxCloseBtn.focus();
   });
 });
+
+if (els.lightboxScroll) {
+  els.lightboxScroll.addEventListener("keydown", (event) => {
+    const step = 80;
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      els.lightboxScroll.scrollLeft += step;
+    } else if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      els.lightboxScroll.scrollLeft = Math.max(0, els.lightboxScroll.scrollLeft - step);
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      els.lightboxScroll.scrollLeft = 0;
+    } else if (event.key === "End") {
+      event.preventDefault();
+      els.lightboxScroll.scrollLeft = els.lightboxScroll.scrollWidth;
+    }
+  });
+}
 
 els.lightboxCloseBtn.addEventListener("click", closeLightbox);
 els.chartLightbox.addEventListener("click", (event) => {
@@ -2414,6 +2438,23 @@ els.chartLightbox.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (!els.chartLightbox.hidden && event.key === "Tab") {
+    const focusables = getLightboxFocusable();
+    if (focusables.length === 0) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+    if (event.shiftKey) {
+      if (active === first || !els.chartLightbox.contains(active)) {
+        event.preventDefault();
+        last.focus();
+      }
+    } else if (active === last || !els.chartLightbox.contains(active)) {
+      event.preventDefault();
+      first.focus();
+    }
+    return;
+  }
   if (event.key !== "Escape") return;
   if (!els.chartLightbox.hidden) {
     event.preventDefault();

@@ -20,6 +20,7 @@ export const GUIDED_TOUR_STEPS = Object.freeze([
     conditionId: "overlap80",
     view: "attribution",
     summary: "At 80% overlap, coin-flip labels hit 100%. Click 'Remove Leakage' in the flow diagram to watch all 64 connections reroute and accuracy collapse.",
+    shortSummary: "Click 'Remove Leakage' to watch 64 links reroute and accuracy collapse.",
   }),
   Object.freeze({
     id: "satellite0",
@@ -29,6 +30,7 @@ export const GUIDED_TOUR_STEPS = Object.freeze([
     conditionId: "overlap0",
     view: "attribution",
     summary: "On 192 real Sentinel-2 patches at 0% overlap, theory predicts 60.94% and 1,000 rounds measure 60.95% — collapsing to ~50% only after same-source exclusion.",
+    shortSummary: "At 0% overlap on Sentinel-2, theory (60.94%) matches 1,000 rounds (60.95%).",
   }),
   Object.freeze({
     id: "real-class",
@@ -38,6 +40,7 @@ export const GUIDED_TOUR_STEPS = Object.freeze([
     conditionId: "overlap80",
     view: "attribution",
     summary: "Scroll to Multi-Model & EuroSAT 10-Class and run the 3-fold test: 1-NN wins at 80% overlap (86.46%) yet drops to last among the four learned classifiers on Unseen source images (32.81%, above only the 9.38% random-guess floor).",
+    shortSummary: "1-NN leads at 80% overlap (86.46%), but 5-NN leads on Unseen images (38.54%).",
   }),
   Object.freeze({
     id: "repair",
@@ -47,6 +50,7 @@ export const GUIDED_TOUR_STEPS = Object.freeze([
     conditionId: "overlap0",
     view: "attribution",
     summary: "Use exact minimal-movement Leakage Repair (up to 2,000 rows), check source-level bootstrap 95% CIs, and export offline-replayable V3 evidence.",
+    shortSummary: "Repair leaking splits and verify offline V3 evidence.",
   }),
 ]);
 
