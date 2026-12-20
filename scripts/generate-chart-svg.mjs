@@ -6,6 +6,7 @@ import { createExperiment } from "../src/experiment.mjs";
 import { CONDITIONS } from "../src/split.mjs";
 import { runLeakageAudit, summarizeAuditBatch } from "../src/audit.mjs";
 import { runRealSatelliteBenchmark } from "../src/real-satellite.mjs";
+import { runRealLandCoverExperiment } from "../src/models.mjs";
 import { auditChartLayout } from "../src/ui.mjs";
 
 const rows = [];
@@ -182,3 +183,83 @@ const svgReal = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}"
 
 writeFileSync("docs/synthetic-vs-real.svg", svgReal, "utf8");
 console.log("Wrote docs/synthetic-vs-real.svg", svgReal.length, "bytes");
+
+// --- Third chart: Real EuroSAT 10-class multi-model leaderboard reversal ---
+const lc = runRealLandCoverExperiment();
+const lc80 = Object.fromEntries(lc.rows.find((r) => r.conditionId === "overlap80").models.map((m) => [m.modelId, m]));
+const lc0 = Object.fromEntries(lc.rows.find((r) => r.conditionId === "overlap0").models.map((m) => [m.modelId, m]));
+const lcU = Object.fromEntries(lc.rows.find((r) => r.conditionId === "unseen").models.map((m) => [m.modelId, m]));
+const modelOrder = [
+  ["knn1", "1-NN"],
+  ["knn5", "5-NN"],
+  ["logreg", "LogReg"],
+  ["tree", "Tree (CART)"],
+  ["random", "Random"],
+];
+const cw = 760;
+const ch = 365;
+const padL = 56;
+const padR = 26;
+const padT = 56;
+const padB = 72;
+const plotW = cw - padL - padR;
+const plotH = ch - padT - padB;
+const plotB = ch - padB;
+const yPct = (p) => r2(plotB - (p / 100) * plotH);
+const groupW = plotW / modelOrder.length;
+const barW = 26;
+const barGap = 6;
+
+const lcBars = modelOrder.map(([id, label], gi) => {
+  const gx = padL + gi * groupW + groupW / 2;
+  const x1 = gx - (barW * 3 + barGap * 2) / 2;
+  const items = [
+    [lc80[id].accuracyPct, "#d95f06", x1],
+    [lc0[id].accuracyPct, "#1757a8", x1 + barW + barGap],
+    [lcU[id].accuracyPct, "#0f7a6d", x1 + (barW + barGap) * 2],
+  ];
+  const rects = items
+    .map(([val, col, x]) => {
+      const y = yPct(val);
+      const bh = r2(plotB - y);
+      return `<rect x="${r2(x)}" y="${y}" width="${barW}" height="${bh}" rx="3" fill="${col}"/>` +
+        `<text x="${r2(x + barW / 2)}" y="${r2(y - 5)}" text-anchor="middle" font-size="9.5" font-weight="700" fill="#18222e">${val.toFixed(1)}%</text>`;
+    })
+    .join("\n  ");
+  return `${rects}\n  <text x="${r2(gx)}" y="${plotB + 18}" text-anchor="middle" font-size="12" font-weight="700" fill="#18222e">${label}</text>`;
+}).join("\n  ");
+
+const rev = lc.leaderboardReversal;
+const svgModels = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${cw} ${ch}" width="${cw}" height="${ch}" role="img" aria-label="Real EuroSAT 10-class land-cover accuracy across five models showing leaderboard reversal">
+  <title>Real EuroSAT 10-Class Land-Cover Classification: Multi-Model Leakage &amp; Leaderboard Reversal</title>
+  <rect width="${cw}" height="${ch}" rx="12" fill="#fffdf7" stroke="#ddd2bd"/>
+  <g font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif">
+  <text x="${padL}" y="26" font-size="15" font-weight="700" fill="#18222e">Real EuroSAT 10-Class Land Cover: Multi-Model Leakage &amp; Leaderboard Reversal</text>
+  <text x="${padL}" y="44" font-size="11.5" fill="#5d6b78">3-fold source-rotated across all 192 Sentinel-2 patches (192 locked test predictions per condition, random baseline = 10%)</text>
+
+  ${[0, 20, 40, 60, 80, 100].map((p) => {
+    const y = yPct(p);
+    return `<line x1="${padL}" y1="${y}" x2="${cw - padR}" y2="${y}" stroke="#ece5d6"/>` +
+      `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#5d6b78">${p}%</text>`;
+  }).join("\n  ")}
+  <line x1="${padL}" y1="${yPct(10)}" x2="${cw - padR}" y2="${yPct(10)}" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="${cw - padR}" y="${yPct(10) - 20}" text-anchor="end" font-size="10" fill="#475569">dashed line: 10% chance</text>
+
+  ${lcBars}
+
+  <text x="${cw / 2}" y="${plotB + 39}" text-anchor="middle" font-size="11.5" font-weight="600" fill="#7a3b00">Leaderboard reversal: ${rev.leakyWinner.shortLabel} wins at 80% overlap (${rev.leakyWinner.accuracyPct}%) yet drops to ${rev.leakyWinnerOnUnseen.accuracyPct}% on Unseen — ${rev.unseenWinner.shortLabel} wins honestly (${rev.unseenWinner.accuracyPct}%)</text>
+
+  <g transform="translate(${r2(cw / 2 - 190)}, ${ch - 14})">
+    <rect x="0" y="-9" width="10" height="10" fill="#d95f06"/>
+    <text x="15" y="0" font-size="11" fill="#18222e">80% overlap</text>
+    <rect x="108" y="-9" width="10" height="10" fill="#1757a8"/>
+    <text x="123" y="0" font-size="11" fill="#18222e">0% overlap (same source)</text>
+    <rect x="280" y="-9" width="10" height="10" fill="#0f7a6d"/>
+    <text x="295" y="0" font-size="11" fill="#18222e">Unseen sources</text>
+  </g>
+  </g>
+</svg>
+`;
+
+writeFileSync("docs/real-landcover-models.svg", svgModels, "utf8");
+console.log("Wrote docs/real-landcover-models.svg", svgModels.length, "bytes");
