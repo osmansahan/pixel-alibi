@@ -6,7 +6,7 @@
 // baseline can never be mutated by an intervention and switching
 // conditions can never carry a flip across.
 
-import { createSources, validateSeed, validateLabelRound } from "./generate.mjs";
+import { createSources, generateLabels, SOURCE_COUNT, validateSeed, validateLabelRound } from "./generate.mjs";
 import { buildSplit, conditionById, TRAIN_COUNT } from "./split.mjs";
 import { histogram, predictAll } from "./predict.mjs";
 
@@ -19,10 +19,36 @@ function validateTrainIndex(trainIndex) {
   return trainIndex;
 }
 
-export function createExperiment({ pixelSeed = 1, labelRound = 0, labelsBySource = null } = {}) {
-  validateSeed(pixelSeed, "pixelSeed");
-  validateLabelRound(labelRound);
-  const sources = createSources({ pixelSeed, labelRound, labelsBySource });
+function attachLabels(sourcesPixels, pixelSeed, labelRound, labelsBySource) {
+  if (!Array.isArray(sourcesPixels) || sourcesPixels.length !== SOURCE_COUNT) {
+    throw new RangeError(`sourcesPixels must contain exactly ${SOURCE_COUNT} sources`);
+  }
+  let labels;
+  if (labelsBySource != null) {
+    if (labelsBySource.length !== SOURCE_COUNT) {
+      throw new RangeError(`labelsBySource must have ${SOURCE_COUNT} entries`);
+    }
+    labels = new Uint8Array(SOURCE_COUNT);
+    for (let i = 0; i < SOURCE_COUNT; i++) {
+      const v = labelsBySource[i];
+      if (v !== 0 && v !== 1) throw new RangeError(`labelsBySource[${i}] must be 0 or 1`);
+      labels[i] = v;
+    }
+  } else {
+    labels = generateLabels(pixelSeed, labelRound);
+  }
+  return Object.freeze(
+    sourcesPixels.map((src, i) =>
+      Object.freeze({
+        ...src,
+        sourceId: i,
+        label: labels[i],
+      }),
+    ),
+  );
+}
+
+function buildExperiment(sources, { pixelSeed, labelRound, datasetId, rebuildWithRound }) {
   const labels = new Uint8Array(sources.map((s) => s.label));
 
   /**
@@ -113,10 +139,11 @@ export function createExperiment({ pixelSeed = 1, labelRound = 0, labelsBySource
 
   /** New experiment with freshly drawn labels; pixel seed (images) unchanged. */
   function withLabelRound(nextRound) {
-    return createExperiment({ pixelSeed, labelRound: nextRound });
+    return rebuildWithRound(nextRound);
   }
 
   return Object.freeze({
+    datasetId,
     pixelSeed,
     labelRound,
     sources,
@@ -126,5 +153,45 @@ export function createExperiment({ pixelSeed = 1, labelRound = 0, labelsBySource
     flipTrial,
     withLabelRound,
     conditionById,
+  });
+}
+
+export function createExperiment({ pixelSeed = 1, labelRound = 0, labelsBySource = null } = {}) {
+  validateSeed(pixelSeed, "pixelSeed");
+  validateLabelRound(labelRound);
+  const sources = createSources({ pixelSeed, labelRound, labelsBySource });
+  return buildExperiment(sources, {
+    pixelSeed,
+    labelRound,
+    datasetId: "synthetic",
+    rebuildWithRound: (nextRound) => createExperiment({ pixelSeed, labelRound: nextRound }),
+  });
+}
+
+/**
+ * Create an experiment over 192 external/real 20x10 sources using the exact
+ * same split, histogram 1-NN predictor, flip trial and coin-flip label stream.
+ */
+export function createExperimentFromPixels({
+  sourcesPixels,
+  pixelSeed = 1,
+  labelRound = 0,
+  labelsBySource = null,
+  datasetId = "custom",
+} = {}) {
+  validateSeed(pixelSeed, "pixelSeed");
+  validateLabelRound(labelRound);
+  const sources = attachLabels(sourcesPixels, pixelSeed, labelRound, labelsBySource);
+  return buildExperiment(sources, {
+    pixelSeed,
+    labelRound,
+    datasetId,
+    rebuildWithRound: (nextRound) =>
+      createExperimentFromPixels({
+        sourcesPixels,
+        pixelSeed,
+        labelRound: nextRound,
+        datasetId,
+      }),
   });
 }

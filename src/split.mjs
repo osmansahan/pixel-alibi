@@ -46,15 +46,33 @@ export function extractCrop(sourcePixels, rect) {
   return out;
 }
 
+/** Copy the RGB bytes (3 bytes/px) of one rectangular window out of a 20x10 source. */
+export function extractRgbCrop(sourceRgb, rect) {
+  if (rect.x < 0 || rect.y < 0 || rect.x + rect.w > SOURCE_WIDTH || rect.y + rect.h > SOURCE_HEIGHT) {
+    throw new RangeError("rect must fit inside the 20x10 source image");
+  }
+  const out = new Uint8Array(rect.w * rect.h * 3);
+  for (let row = 0; row < rect.h; row++) {
+    const start = ((rect.y + row) * SOURCE_WIDTH + rect.x) * 3;
+    out.set(sourceRgb.subarray(start, start + rect.w * 3), row * rect.w * 3);
+  }
+  return out;
+}
+
 function entry(index, source, rect, role) {
-  return Object.freeze({
+  const out = {
     index,
     sourceId: source.sourceId,
     rect: Object.freeze({ ...rect }),
     pixels: extractCrop(source.pixels, rect),
     label: source.label,
     role,
-  });
+  };
+  if (source.rgb) out.rgb = extractRgbCrop(source.rgb, rect);
+  if (source.filename) out.filename = source.filename;
+  if (source.className) out.className = source.className;
+  if (source.regionLabel) out.regionLabel = source.regionLabel;
+  return Object.freeze(out);
 }
 
 /**
