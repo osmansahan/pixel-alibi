@@ -10,6 +10,36 @@ export { classifyAttribution, ATTRIBUTION_CLASSES } from "./audit.mjs";
 export const GRID_VIEWS = Object.freeze(["accuracy", "attribution"]);
 export const LAB_MODES = Object.freeze(["synthetic", "satellite", "custom"]);
 export const WORKSPACE_STAGES = Object.freeze(["explore", "investigate", "repair", "all"]);
+export const APP_STAGES = Object.freeze(["experiment", "evidence", "audit", "methodology", "investigate"]);
+export const EVIDENCE_STUDIES = Object.freeze(["random-labels", "zero-overlap", "leaderboard", "sensitivity"]);
+
+export function normalizeStage(stage) {
+  if (stage === "explore" || stage === "all" || stage === "experiment") return "experiment";
+  if (stage === "repair" || stage === "audit") return "audit";
+  if (stage === "evidence") return "evidence";
+  if (stage === "methodology") return "methodology";
+  if (stage === "investigate") return "investigate";
+  return "experiment";
+}
+
+export function describeExclusionOutcome(baselineResult, audit) {
+  if (!baselineResult || !audit) return "";
+  const total = audit.total || 64;
+  const diffCorrect = audit.excludedCorrect - audit.baselineCorrect;
+  const absPP = Math.abs(Math.round((diffCorrect / total) * 10000) / 100).toFixed(2);
+  if (baselineResult.sameSourceCount === 0) {
+    return "Training and test sources are disjoint — removing same-source rows changes 0 predictions.";
+  }
+  if (diffCorrect < 0) {
+    return `${audit.changedCount} prediction${audit.changedCount === 1 ? "" : "s"} changed (−${absPP} pp). The classifier recognised the source image; once that shortcut was removed, accuracy fell closer to chance.`;
+  }
+  if (diffCorrect === 0) {
+    return audit.changedCount === 0
+      ? "Accuracy did not move in this round — no nearest neighbour changed after exclusion."
+      : `${audit.changedCount} prediction${audit.changedCount === 1 ? "" : "s"} changed, but accuracy stayed equal (${audit.baselineCorrect} / ${total}) in this single coin-flip round.`;
+  }
+  return `${audit.changedCount} prediction${audit.changedCount === 1 ? "" : "s"} changed (+${absPP} pp). On a single ${total}-tile coin-flip draw, replacement guesses can occasionally score higher by sampling variability.`;
+}
 
 export const GUIDED_TOUR_STEPS = Object.freeze([
   Object.freeze({
@@ -337,8 +367,13 @@ export function parseQuery(search) {
   }
 
   const stageText = params.get("stage");
-  if (stageText !== null && WORKSPACE_STAGES.includes(stageText)) {
+  if (stageText !== null && (WORKSPACE_STAGES.includes(stageText) || APP_STAGES.includes(stageText))) {
     out.stage = stageText;
+  }
+
+  const studyText = params.get("study");
+  if (studyText !== null && EVIDENCE_STUDIES.includes(studyText)) {
+    out.study = studyText;
   }
 
   return Object.freeze(out);
@@ -353,6 +388,7 @@ export function buildQuery({
   flipTrainIndex = null,
   view = "accuracy",
   stage = "explore",
+  study = null,
 } = {}) {
   const params = new URLSearchParams();
   if (mode === "satellite") params.set("mode", "satellite");
@@ -364,8 +400,17 @@ export function buildQuery({
     params.set("flip", String(flipTrainIndex + 1));
   }
   if (view === "attribution") params.set("view", "attribution");
-  if (stage && stage !== "explore" && WORKSPACE_STAGES.includes(stage)) {
-    params.set("stage", stage);
+  const isKnownStage = stage && (WORKSPACE_STAGES.includes(stage) || APP_STAGES.includes(stage));
+  if (isKnownStage && stage !== "explore") {
+    const keepExplicitExperiment =
+      stage === "experiment" &&
+      (view === "attribution" || selectedTest !== 0 || flipTrainIndex !== null);
+    if (stage !== "experiment" || keepExplicitExperiment) {
+      params.set("stage", stage);
+    }
+  }
+  if (stage === "evidence" && study && EVIDENCE_STUDIES.includes(study)) {
+    params.set("study", study);
   }
   const query = params.toString();
   return query ? `?${query}` : "";
@@ -689,7 +734,9 @@ export function flowNodeLayout(width = 720, height = 360) {
 
 export function flowHitTestTestTile(x, y, width = 720, height = 360) {
   const layout = flowNodeLayout(width, height);
-  if (x < layout.testX - 110 || x > layout.width) return -1;
+  const gap = layout.testX - layout.trainX;
+  const minX = Math.max(layout.trainX + gap * 0.65, layout.testX - (width < 520 ? 28 : 48));
+  if (x < minX || x > layout.width) return -1;
   let bestIdx = -1;
   let bestDist = 14;
   for (let i = 0; i < layout.testNodes.length; i++) {

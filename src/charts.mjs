@@ -1,4 +1,4 @@
-// Canvas 2D chart renderers — HiDPI/Retina editorial graphics (geometry lives in src/ui.mjs).
+// Canvas 2D & pure-DOM SVG chart renderers (zero innerHTML, HiDPI editorial system).
 
 import { CONDITIONS } from "./split.mjs";
 import {
@@ -8,22 +8,21 @@ import {
   sourceStripLayout,
 } from "./ui.mjs";
 
+const SVG_NS = "http://www.w3.org/2000/svg";
 const FONT_SANS = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 const FONT_MONO = '"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
 
 const COLORS = Object.freeze({
   bg: "#ffffff",
   ink: "#191919",
-  inkSoft: "#3a3936",
-  muted: "#666560",
-  grid: "#ecebe5",
-  axis: "#d6d4cc",
+  inkSoft: "#373a40",
+  muted: "#60646c",
+  grid: "#e6e8eb",
+  axis: "#d5d8de",
   blue: "#2457c5",
-  leak: "#c44432",
-  ochre: "#c96f22",
-  clean: "#1f6f54",
-  purple: "#6d42b8",
-  neutral: "#7a7974",
+  leak: "#b83e32",
+  clean: "#18724f",
+  passive: "#9da5b1",
 });
 
 // Deterministic palette: pixel value 0..63 -> hue 155..218.
@@ -86,7 +85,7 @@ function applyHiDPISize(canvas, ctx, logicalW, logicalH, dpr, applyCssSize) {
 
 /**
  * Resize a chart canvas backing buffer at up to 2x HiDPI matching its container's
- * exact CSS content width so typography and curves stay razor-sharp on Retina and mobile.
+ * exact CSS content width so typography and curves stay razor-sharp from 320px to 1920px.
  */
 export function fitChartCanvas(canvas, defaultW = 942, defaultH = 260, { minMobileH = null } = {}) {
   if (!canvas) return { width: defaultW, height: defaultH, compact: false, dpr: 1 };
@@ -105,7 +104,7 @@ export function fitChartCanvas(canvas, defaultW = 942, defaultH = 260, { minMobi
   }
 
   const availW = measureContainerContentWidth(canvas);
-  const targetW = availW > 0 ? Math.max(280, Math.min(defaultW, availW)) : defaultW;
+  const targetW = availW > 0 ? Math.max(220, Math.min(defaultW, availW)) : defaultW;
   const compact = targetW < 520;
   const targetH = compact ? (minMobileH ?? Math.round(defaultH * 1.12)) : defaultH;
 
@@ -130,15 +129,36 @@ function fitFixedCanvas(canvas, logicalW, logicalH) {
   return { ctx, width: logicalW, height: logicalH, dpr };
 }
 
+function drawWrappedCenteredText(ctx, text, cx, cy, maxWidth, lineHeight = 17) {
+  const safeMax = Math.max(120, maxWidth);
+  const words = String(text).split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (ctx.measureText(candidate).width <= safeMax || !line) {
+      line = candidate;
+    } else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  if (line) lines.push(line);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const startY = cy - ((lines.length - 1) * lineHeight) / 2;
+  lines.forEach((ln, idx) => ctx.fillText(ln, cx, startY + idx * lineHeight));
+}
+
 function drawWrappedLegend(ctx, items, startX, maxRight, startY = 14, rowStep = 17) {
-  ctx.font = `500 11.5px ${FONT_SANS}`;
+  ctx.font = `500 12px ${FONT_SANS}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   let x = startX;
   let y = startY;
   for (const item of items) {
     const tw = ctx.measureText(item.text).width;
-    const itemW = 18 + tw + 16;
+    const itemW = 18 + tw + 14;
     if (x > startX && x + itemW > maxRight) {
       x = startX;
       y += rowStep;
@@ -150,7 +170,7 @@ function drawWrappedLegend(ctx, items, startX, maxRight, startY = 14, rowStep = 
       ctx.setLineDash(item.dash);
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.lineTo(x + 13, y);
+      ctx.lineTo(x + 12, y);
       ctx.stroke();
       ctx.restore();
     } else if (item.line) {
@@ -159,7 +179,7 @@ function drawWrappedLegend(ctx, items, startX, maxRight, startY = 14, rowStep = 
       ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.moveTo(x, y);
-      ctx.lineTo(x + 13, y);
+      ctx.lineTo(x + 12, y);
       ctx.stroke();
       ctx.restore();
     } else {
@@ -167,12 +187,12 @@ function drawWrappedLegend(ctx, items, startX, maxRight, startY = 14, rowStep = 
       ctx.fillRect(x, y - 4, 9, 9);
     }
     ctx.fillStyle = COLORS.inkSoft;
-    ctx.fillText(item.text, x + 17, y);
+    ctx.fillText(item.text, x + 16, y);
     x += itemW;
   }
 }
 
-function placeDirectLabels(labels, minY, maxY, minGap = 15) {
+function placeDirectLabels(labels, minY, maxY, minGap = 17) {
   const sorted = labels
     .map((item) => ({ ...item, y: Math.max(minY, Math.min(maxY, item.y)) }))
     .sort((a, b) => a.y - b.y);
@@ -207,6 +227,98 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.lineTo(x, y + radius);
   ctx.quadraticCurveTo(x, y, x + radius, y);
   ctx.closePath();
+}
+
+// ===== Authentic 64x64 EuroSAT Sprite Sheet (12x16 grid = 768x1024 WebP) =====
+let eurosatSprite = null;
+let eurosatSpriteState = "idle"; // "idle" | "loading" | "ready" | "error"
+const eurosatListeners = new Set();
+
+export function loadEurosatSprite(onReady) {
+  if (typeof Image === "undefined") return false;
+  if (eurosatSpriteState === "ready") return true;
+  if (typeof onReady === "function") eurosatListeners.add(onReady);
+  if (eurosatSpriteState === "loading" || eurosatSpriteState === "error") return false;
+  eurosatSpriteState = "loading";
+  const img = new Image();
+  img.onload = () => {
+    eurosatSprite = img;
+    eurosatSpriteState = "ready";
+    for (const cb of [...eurosatListeners]) {
+      eurosatListeners.delete(cb);
+      try { cb(); } catch {}
+    }
+  };
+  img.onerror = () => {
+    eurosatSpriteState = "error";
+    eurosatListeners.clear();
+  };
+  img.src = new URL("../assets/eurosat-64-sprite.webp", import.meta.url).href;
+  return false;
+}
+
+export function drawOriginalSatellitePatch(canvas, sourceId, model, sources, onReady) {
+  if (!canvas) return;
+  const { ctx, width, height } = fitFixedCanvas(canvas, 180, 180);
+  if (!ctx) return;
+
+  ctx.fillStyle = "#f4f5f7";
+  ctx.fillRect(0, 0, width, height);
+
+  const ready = loadEurosatSprite(onReady);
+  if (ready && eurosatSprite && Number.isInteger(sourceId) && sourceId >= 0 && sourceId < 192) {
+    const col = sourceId % 12;
+    const row = Math.floor(sourceId / 12);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(eurosatSprite, col * 64, row * 64, 64, 64, 0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+
+    // Subtle matte outside the centered 64x32 horizontal model strip (y: 16..48 out of 64)
+    const stripTop = (16 / 64) * height;
+    const stripH = (32 / 64) * height;
+    ctx.fillStyle = "rgba(25, 25, 25, 0.34)";
+    ctx.fillRect(0, 0, width, stripTop);
+    ctx.fillRect(0, stripTop + stripH, width, height - (stripTop + stripH));
+
+    // Hairline strip boundary
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.72)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, stripTop + 0.5, width - 1, stripH - 1);
+
+    const drawRectOutline = (rect, color) => {
+      if (!rect) return;
+      const rx = (rect.x / 20) * width;
+      const rw = (rect.w / 20) * width;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.6;
+      ctx.strokeRect(rx + 1.5, stripTop + 1.5, rw - 3, stripH - 3);
+    };
+
+    if (model && model.testEntry && model.testEntry.sourceId === sourceId) {
+      drawRectOutline(model.testEntry.rect, COLORS.blue);
+    }
+    if (model && model.chosenEntry && model.chosenEntry.sourceId === sourceId) {
+      drawRectOutline(model.chosenEntry.rect, COLORS.leak);
+    }
+    return;
+  }
+
+  // Honest fallback while sprite is loading: show the 20x10 model strip centered
+  const src = sources?.[sourceId];
+  if (!src) return;
+  const rgb = src.rgb || null;
+  const stripTop = height * 0.25;
+  const cellW = width / 20;
+  const cellH = (height * 0.5) / 10;
+  for (let y = 0; y < 10; y++) {
+    for (let x = 0; x < 20; x++) {
+      const i = y * 20 + x;
+      ctx.fillStyle = rgb
+        ? `rgb(${rgb[i * 3]},${rgb[i * 3 + 1]},${rgb[i * 3 + 2]})`
+        : PALETTE[src.pixels[i]];
+      ctx.fillRect(x * cellW, stripTop + y * cellH, cellW + 0.3, cellH + 0.3);
+    }
+  }
 }
 
 export function drawCrop(canvas, pixels, rgb = null) {
@@ -307,7 +419,7 @@ export function drawHistogram(canvas, model) {
   if (!ctx) return;
 
   const padTop = 8;
-  const padBottom = 16;
+  const padBottom = 17;
   const innerH = h - padTop - padBottom;
   const slotW = w / model.bins;
 
@@ -338,7 +450,7 @@ export function drawHistogram(canvas, model) {
   }
 
   ctx.fillStyle = COLORS.muted;
-  ctx.font = `500 10px ${FONT_MONO}`;
+  ctx.font = `500 10.5px ${FONT_MONO}`;
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   ctx.fillText("0", 4, h - 3);
@@ -351,18 +463,18 @@ export function drawHistogram(canvas, model) {
 export function drawAuditChart(canvas, summary) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const { width, height, compact } = fitChartCanvas(canvas, 942, 270, { minMobileH: 300 });
+  const { width, height, compact } = fitChartCanvas(canvas, 920, 270, { minMobileH: 300 });
   const layout = auditChartLayout(width, height);
 
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, layout.width, layout.height);
 
-  ctx.font = `500 11px ${FONT_MONO}`;
+  ctx.font = `500 12px ${FONT_MONO}`;
   ctx.textBaseline = "middle";
   for (const pct of [30, 40, 50, 60, 80, 100]) {
     const y = layout.yForPct(pct);
     ctx.save();
-    ctx.strokeStyle = pct === 50 ? COLORS.neutral : COLORS.grid;
+    ctx.strokeStyle = pct === 50 ? COLORS.passive : COLORS.grid;
     ctx.lineWidth = pct === 50 ? 1.2 : 1;
     if (pct === 50) ctx.setLineDash([4, 4]);
     ctx.beginPath();
@@ -372,7 +484,7 @@ export function drawAuditChart(canvas, summary) {
     ctx.restore();
     ctx.fillStyle = pct === 50 ? COLORS.inkSoft : COLORS.muted;
     ctx.textAlign = "right";
-    ctx.fillText(`${pct}%`, layout.plotLeft - 8, y);
+    ctx.fillText(`${pct}%`, layout.plotLeft - 7, y);
   }
 
   ctx.save();
@@ -387,39 +499,43 @@ export function drawAuditChart(canvas, summary) {
   ctx.fillStyle = COLORS.inkSoft;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
-  ctx.font = `500 11.5px ${FONT_SANS}`;
+  ctx.font = `500 ${width < 340 ? 10.5 : 12}px ${FONT_SANS}`;
   for (const cid of [...layout.overlapConditionIds, layout.unseenConditionId]) {
     const cond = CONDITIONS.find((c) => c.id === cid);
     const x = layout.xForCondition(cid);
-    ctx.fillText(compact ? cond.shortLabel.replace("Unseen", "New") : cond.shortLabel, x, layout.plotBottom + 10);
+    const lbl = compact ? cond.shortLabel.replace("Unseen", "New") : cond.shortLabel;
+    ctx.fillText(lbl, Math.min(layout.width - 14, Math.max(layout.plotLeft, x)), layout.plotBottom + 10);
   }
   ctx.fillStyle = COLORS.muted;
-  ctx.font = `500 11px ${FONT_SANS}`;
+  ctx.font = `500 11.5px ${FONT_SANS}`;
   ctx.fillText(compact ? "Overlap" : "Same-source overlap", (layout.plotLeft + layout.dividerX) / 2, layout.plotBottom + 32);
-  ctx.fillText("Disjoint", layout.unseenX, layout.plotBottom + 32);
+  ctx.textAlign = width < 340 ? "right" : "center";
+  ctx.fillText("Disjoint", width < 340 ? layout.width - 6 : layout.unseenX, layout.plotBottom + 32);
 
   const series = [
-    { key: "baselinePct", label: "Baseline", color: COLORS.blue, marker: "circle", width: 2.6, dash: [] },
-    { key: "placeboPct", label: compact ? "Placebo" : "Placebo excluded", color: COLORS.neutral, marker: "square", width: 1.8, dash: [6, 4] },
+    { key: "baselinePct", label: "Baseline", color: COLORS.blue, marker: "circle", width: 2.4, dash: [] },
+    { key: "placeboPct", label: compact ? "Placebo" : "Placebo excluded", color: COLORS.passive, marker: "square", width: 1.9, dash: [6, 4] },
     { key: "excludedPct", label: compact ? "Excluded" : "Same-source excluded", color: COLORS.clean, marker: "diamond", width: 2.2, dash: [3, 3] },
   ];
   drawWrappedLegend(
     ctx,
     series.map((s) => ({ color: s.color, text: s.label, dash: s.dash, line: s.dash.length === 0 })),
     layout.plotLeft,
-    layout.width - 10,
+    layout.width - 8,
     14,
-    17,
+    18,
   );
 
   if (!summary || summary.length === 0) {
     ctx.fillStyle = COLORS.muted;
-    ctx.textAlign = "center";
     ctx.font = `500 12.5px ${FONT_SANS}`;
-    ctx.fillText(
+    drawWrappedCenteredText(
+      ctx,
       "Click 'Run 100 experiments' to plot live results",
       layout.plotLeft + layout.plotWidth / 2,
       layout.plotTop + layout.plotHeight / 2,
+      layout.plotWidth - 20,
+      18,
     );
     return;
   }
@@ -478,7 +594,7 @@ export function drawRandomizationChart(
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const { width, height, compact } = fitChartCanvas(canvas, 942, 230, { minMobileH: 255 });
+  const { width, height, compact } = fitChartCanvas(canvas, 920, 230, { minMobileH: 255 });
   const layout = randomizationChartLayout(width, height, randResult?.total ?? 64);
 
   ctx.fillStyle = COLORS.bg;
@@ -493,7 +609,7 @@ export function drawRandomizationChart(
 
   const chanceX = layout.xForCount(layout.total / 2);
   ctx.save();
-  ctx.strokeStyle = COLORS.neutral;
+  ctx.strokeStyle = COLORS.passive;
   ctx.lineWidth = 1.2;
   ctx.setLineDash([4, 4]);
   ctx.beginPath();
@@ -503,7 +619,7 @@ export function drawRandomizationChart(
   ctx.restore();
 
   ctx.fillStyle = COLORS.inkSoft;
-  ctx.font = `500 11px ${FONT_MONO}`;
+  ctx.font = `500 12px ${FONT_MONO}`;
   ctx.textBaseline = "top";
   const ticks = compact
     ? [[0, "0%"], [32, "50%"], [64, "100%"]]
@@ -522,7 +638,7 @@ export function drawRandomizationChart(
   }
   ctx.textAlign = "center";
   ctx.fillStyle = COLORS.muted;
-  ctx.font = `500 11px ${FONT_SANS}`;
+  ctx.font = `500 11.5px ${FONT_SANS}`;
   ctx.fillText("Correct predictions / 64", layout.plotLeft + layout.plotWidth / 2, layout.plotBottom + 28);
 
   drawWrappedLegend(
@@ -532,19 +648,21 @@ export function drawRandomizationChart(
       { color: COLORS.clean, text: compact ? "Excluded" : "After same-source exclusion" },
     ],
     layout.plotLeft,
-    layout.width - 10,
+    layout.width - 8,
     14,
     17,
   );
 
   if (!randResult) {
     ctx.fillStyle = COLORS.muted;
-    ctx.textAlign = "center";
     ctx.font = `500 12.5px ${FONT_SANS}`;
-    ctx.fillText(
+    drawWrappedCenteredText(
+      ctx,
       emptyMessage,
       layout.plotLeft + layout.plotWidth / 2,
       layout.plotTop + layout.plotHeight / 2,
+      layout.plotWidth - 16,
+      18,
     );
     return;
   }
@@ -558,9 +676,9 @@ export function drawRandomizationChart(
   ctx.fillStyle = COLORS.muted;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  ctx.font = `500 11px ${FONT_MONO}`;
-  ctx.fillText(String(maxFreq), layout.plotLeft - 8, layout.plotTop + 4);
-  ctx.fillText("0", layout.plotLeft - 8, layout.plotBottom);
+  ctx.font = `500 11.5px ${FONT_MONO}`;
+  ctx.fillText(String(maxFreq), layout.plotLeft - 7, layout.plotTop + 4);
+  ctx.fillText("0", layout.plotLeft - 7, layout.plotBottom);
 
   const barW = Math.max(2, layout.slotWidth * 0.44);
   for (let c = 0; c <= layout.total; c++) {
@@ -568,7 +686,7 @@ export function drawRandomizationChart(
     const eFreq = randResult.exclHistogram[c];
     if (eFreq > 0) {
       const y = layout.yForFreq(eFreq, maxFreq);
-      ctx.fillStyle = "rgba(31, 111, 84, 0.72)";
+      ctx.fillStyle = "rgba(24, 114, 79, 0.72)";
       ctx.fillRect(cx - barW * 0.95, y, barW, layout.plotBottom - y);
     }
     const oFreq = randResult.origHistogram[c];
@@ -587,11 +705,11 @@ export function drawConvergenceChart(
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const { width: w, height: h, compact } = fitChartCanvas(canvas, 942, 240, { minMobileH: 265 });
+  const { width: w, height: h, compact } = fitChartCanvas(canvas, 920, 240, { minMobileH: 265 });
   const pad = {
     left: 48,
-    right: compact ? 16 : 148,
-    top: compact ? 52 : 20,
+    right: compact ? 16 : 156,
+    top: compact ? 54 : 20,
     bottom: 44,
   };
   const plotW = w - pad.left - pad.right;
@@ -604,9 +722,7 @@ export function drawConvergenceChart(
   if (!conv || !conv.points || conv.points.length === 0) {
     ctx.fillStyle = COLORS.muted;
     ctx.font = `500 12.5px ${FONT_SANS}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(emptyMessage, w / 2, h / 2);
+    drawWrappedCenteredText(ctx, emptyMessage, w / 2, h / 2, w - 32, 18);
     return;
   }
 
@@ -616,7 +732,7 @@ export function drawConvergenceChart(
   const maxY = 102;
   const yForPct = (pct) => plotB - ((Math.max(minY, Math.min(maxY, pct)) - minY) / (maxY - minY)) * plotH;
 
-  ctx.font = `500 11px ${FONT_MONO}`;
+  ctx.font = `500 12px ${FONT_MONO}`;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   const yTicks = compact ? [40, 60, 80, 100] : [40, 50, 60, 70, 80, 90, 100];
@@ -641,16 +757,22 @@ export function drawConvergenceChart(
   const xTicks = compact ? [1, 10, 100, 1000] : [1, 5, 10, 50, 100, 500, 1000];
   for (const r of xTicks) {
     if (r > conv.maxRounds) continue;
-    ctx.fillText(String(r), xForRound(r), plotB + 8);
+    const tx = xForRound(r);
+    if (r === conv.maxRounds && compact) {
+      ctx.textAlign = "right";
+      ctx.fillText(String(r), w - 8, plotB + 8);
+      ctx.textAlign = "center";
+    } else {
+      ctx.fillText(String(r), tx, plotB + 8);
+    }
   }
-  ctx.font = `500 11px ${FONT_SANS}`;
+  ctx.font = `500 11.5px ${FONT_SANS}`;
   ctx.fillText(
     compact ? "Label rounds (log)" : "Independent coin-flip label rounds (log scale)",
     pad.left + plotW / 2,
     plotB + 26,
   );
 
-  // Theoretical reference lines
   ctx.save();
   ctx.setLineDash([5, 4]);
   ctx.lineWidth = 1.6;
@@ -661,7 +783,7 @@ export function drawConvergenceChart(
   ctx.stroke();
 
   ctx.setLineDash([3, 3]);
-  ctx.strokeStyle = COLORS.neutral;
+  ctx.strokeStyle = COLORS.passive;
   ctx.lineWidth = 1.3;
   ctx.beginPath();
   ctx.moveTo(pad.left, yForPct(conv.theoreticalExcludedPct));
@@ -669,11 +791,10 @@ export function drawConvergenceChart(
   ctx.stroke();
   ctx.restore();
 
-  const drawCurve = (key, color, dash = []) => {
+  const drawCurve = (key, color) => {
     ctx.save();
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2.2;
-    ctx.setLineDash(dash);
+    ctx.lineWidth = 2.1;
     ctx.beginPath();
     conv.points.forEach((pt, idx) => {
       const x = xForRound(pt.round);
@@ -691,7 +812,6 @@ export function drawConvergenceChart(
   const endX = xForRound(last.round);
   const baseEndY = yForPct(last.baselinePct);
   const exclEndY = yForPct(last.excludedPct);
-
   for (const [cy, col] of [
     [baseEndY, COLORS.blue],
     [exclEndY, COLORS.clean],
@@ -712,10 +832,10 @@ export function drawConvergenceChart(
         { color: COLORS.blue, text: `Base ${conv.measuredBaselinePct}%`, line: true },
         { color: COLORS.leak, text: `Theory ${conv.theoreticalBaselinePct.toFixed(1)}%`, dash: [5, 4] },
         { color: COLORS.clean, text: `Excl ${conv.measuredExcludedPct}%`, line: true },
-        { color: COLORS.neutral, text: "Chance 50%", dash: [3, 3] },
+        { color: COLORS.passive, text: "Chance 50%", dash: [3, 3] },
       ],
       pad.left,
-      w - 10,
+      w - 8,
       14,
       17,
     );
@@ -725,16 +845,16 @@ export function drawConvergenceChart(
         { y: baseEndY, text: `Baseline ${conv.measuredBaselinePct}%`, color: COLORS.blue, bold: true },
         { y: yForPct(conv.theoreticalBaselinePct), text: `Theory ${conv.theoreticalBaselinePct.toFixed(1)}%`, color: COLORS.leak, bold: false },
         { y: exclEndY, text: `Excluded ${conv.measuredExcludedPct}%`, color: COLORS.clean, bold: true },
-        { y: yForPct(conv.theoreticalExcludedPct), text: "Chance 50.0%", color: COLORS.neutral, bold: false },
+        { y: yForPct(conv.theoreticalExcludedPct), text: "Chance 50.0%", color: COLORS.muted, bold: false },
       ],
-      pad.top + 6,
+      pad.top + 8,
       plotB - 4,
-      16,
+      17,
     );
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     for (const lbl of placed) {
-      ctx.font = `${lbl.bold ? "600" : "500"} 11.5px ${FONT_MONO}`;
+      ctx.font = `${lbl.bold ? "600" : "500"} 12px ${FONT_MONO}`;
       ctx.fillStyle = lbl.color;
       ctx.fillText(lbl.text, endX + 10, lbl.y);
     }
@@ -754,15 +874,13 @@ export function drawLeakageFlow(
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const { width, height, compact } = fitChartCanvas(canvas, 942, 300, { minMobileH: 330 });
+  const { width, height, compact } = fitChartCanvas(canvas, 960, 320, { minMobileH: 330 });
   if (!result || !audit) {
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, width, height);
     ctx.fillStyle = COLORS.muted;
     ctx.font = `500 12.5px ${FONT_SANS}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(emptyMessage, width / 2, height / 2);
+    drawWrappedCenteredText(ctx, emptyMessage, width / 2, height / 2, width - 32, 18);
     return;
   }
 
@@ -774,7 +892,7 @@ export function drawLeakageFlow(
   ctx.fillStyle = COLORS.bg;
   ctx.fillRect(0, 0, layout.width, layout.height);
 
-  // Subtle vertical hairline brackets for training groups (no heavy fill boxes)
+  // Clean hairline brackets separating fixed vs paired training groups
   const bracketX = layout.trainX - 10;
   ctx.strokeStyle = COLORS.axis;
   ctx.lineWidth = 1;
@@ -793,14 +911,14 @@ export function drawLeakageFlow(
   ctx.lineTo(bracketX - 4, layout.bottomY);
   ctx.stroke();
 
-  // Clean editorial column headers
-  ctx.font = `600 10.5px ${FONT_MONO}`;
+  // Column labels
+  ctx.font = `600 11px ${FONT_MONO}`;
   ctx.textBaseline = "middle";
   ctx.fillStyle = COLORS.muted;
   ctx.textAlign = "left";
   ctx.fillText(compact ? "TRAIN" : "TRAINING · 128", 10, 17);
 
-  ctx.font = `500 11px ${FONT_SANS}`;
+  ctx.font = `500 ${compact ? 11 : 12}px ${FONT_SANS}`;
   ctx.fillStyle = COLORS.inkSoft;
   ctx.fillText(compact ? "#1–64" : "Fixed (#1–64)", 10, (layout.topY + layout.splitY - 7) / 2);
   ctx.fillStyle = result.conditionId === "unseen" ? COLORS.inkSoft : COLORS.leak;
@@ -810,7 +928,7 @@ export function drawLeakageFlow(
     (layout.splitY + 7 + layout.bottomY) / 2,
   );
 
-  ctx.font = `600 10.5px ${FONT_MONO}`;
+  ctx.font = `600 11px ${FONT_MONO}`;
   ctx.textAlign = "right";
   ctx.fillStyle = COLORS.muted;
   ctx.fillText(compact ? "TEST" : "LOCKED TEST · 64", layout.width - 10, 17);
@@ -830,16 +948,16 @@ export function drawLeakageFlow(
     let widthPx;
     let dash = [];
     if (isSameOrig && row.changed) {
-      color = t > 0.5 ? COLORS.purple : COLORS.leak;
-      alpha = emphasis === "focus" ? 1 : emphasis === "secondary" ? 0.55 : 0.22;
-      widthPx = emphasis === "focus" ? 2.6 : emphasis === "secondary" ? 1.7 : 0.95;
+      color = t > 0.5 ? COLORS.clean : COLORS.leak;
+      alpha = emphasis === "focus" ? 1 : emphasis === "secondary" ? 0.5 : 0.19;
+      widthPx = emphasis === "focus" ? 2.6 : emphasis === "secondary" ? 1.6 : 0.9;
     } else if (isSameOrig) {
       color = t > 0.5 ? COLORS.blue : COLORS.leak;
-      alpha = emphasis === "focus" ? 1 : emphasis === "secondary" ? 0.5 : 0.17;
-      widthPx = emphasis === "focus" ? 2.4 : emphasis === "secondary" ? 1.6 : 0.9;
+      alpha = emphasis === "focus" ? 1 : emphasis === "secondary" ? 0.45 : 0.15;
+      widthPx = emphasis === "focus" ? 2.4 : emphasis === "secondary" ? 1.5 : 0.85;
     } else {
       color = COLORS.blue;
-      alpha = emphasis === "focus" ? 0.95 : emphasis === "secondary" ? 0.45 : 0.13;
+      alpha = emphasis === "focus" ? 0.95 : emphasis === "secondary" ? 0.4 : 0.13;
       widthPx = emphasis === "focus" ? 2.2 : emphasis === "secondary" ? 1.4 : 0.85;
       dash = [3, 3];
     }
@@ -851,7 +969,7 @@ export function drawLeakageFlow(
     ctx.setLineDash(dash);
     ctx.beginPath();
     ctx.moveTo(layout.trainX, startY);
-    ctx.bezierCurveTo(midX - 32, startY, midX + 32, te.y, layout.testX, te.y);
+    ctx.bezierCurveTo(midX - 36, startY, midX + 36, te.y, layout.testX, te.y);
     ctx.stroke();
     ctx.restore();
 
@@ -878,7 +996,6 @@ export function drawLeakageFlow(
     drawEdge(focusTest, "focus");
   }
 
-  // Training ticks
   for (let k = 0; k < layout.trainNodes.length; k++) {
     const node = layout.trainNodes[k];
     ctx.fillStyle = node.group === "paired" && result.conditionId !== "unseen" ? COLORS.leak : COLORS.blue;
@@ -887,7 +1004,6 @@ export function drawLeakageFlow(
   }
   ctx.globalAlpha = 1;
 
-  // Test nodes
   for (let i = 0; i < layout.testNodes.length; i++) {
     const node = layout.testNodes[i];
     const row = audit.rows[i];
@@ -896,9 +1012,9 @@ export function drawLeakageFlow(
     ctx.fillStyle = isFocus
       ? COLORS.ink
       : row.changed && t > 0.5
-        ? COLORS.purple
+        ? COLORS.clean
         : correctNow
-          ? COLORS.clean
+          ? COLORS.blue
           : COLORS.leak;
     if (row.changed && t > 0.5 && !isFocus) {
       ctx.beginPath();
@@ -930,23 +1046,24 @@ export function drawLeakageFlow(
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     ctx.font = `600 11px ${FONT_MONO}`;
-    ctx.fillText(label, node.x + 10, node.y);
+    const maxRight = layout.width - 6;
+    const textW = ctx.measureText(label).width;
+    const tx = node.x + 10 + textW > maxRight ? maxRight - textW : node.x + 10;
+    ctx.fillText(label, tx, node.y);
   }
 
-  // Bottom editorial legend
   drawWrappedLegend(
     ctx,
     compact
       ? [
           { color: COLORS.leak, text: "Same-src", line: true },
           { color: COLORS.blue, text: "Other", dash: [3, 3] },
-          { color: COLORS.purple, text: "Flipped" },
+          { color: COLORS.clean, text: "Changed" },
         ]
       : [
-          { color: COLORS.leak, text: "Same-source leak", line: true },
+          { color: COLORS.leak, text: "Same-source match", line: true },
           { color: COLORS.blue, text: "Different source", dash: [3, 3] },
-          { color: COLORS.purple, text: "Flipped after exclusion" },
-          { color: COLORS.clean, text: "Correct tile" },
+          { color: COLORS.clean, text: "Changed after exclusion" },
         ],
     10,
     layout.width - 8,
@@ -954,7 +1071,7 @@ export function drawLeakageFlow(
     16,
   );
 
-  // Centered crisp status pill
+  // Subtle status badge at top center
   const activeCorrect = t > 0.5 ? audit.excludedCorrect : audit.baselineCorrect;
   const pct = Math.round((activeCorrect / audit.total) * 10000) / 100;
   const badgeText =
@@ -980,11 +1097,11 @@ export function drawLeakageFlow(
 export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, activeOverlap = 80 } = {}) {
   const ctx = canvas.getContext("2d");
   if (!ctx || !sweep) return;
-  const { width: w, height: h, compact } = fitChartCanvas(canvas, 942, 260, { minMobileH: 290 });
+  const { width: w, height: h, compact } = fitChartCanvas(canvas, 920, 260, { minMobileH: 290 });
   const pad = {
     left: 48,
-    right: compact ? 16 : 126,
-    top: compact ? 52 : 24,
+    right: compact ? 16 : 136,
+    top: compact ? 54 : 24,
     bottom: 46,
   };
   const plotW = w - pad.left - pad.right;
@@ -999,7 +1116,7 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
   const xForPct = (pct) => pad.left + (pct / 100) * plotW;
   const yForPct = (pct) => plotB - ((Math.max(minY, Math.min(maxY, pct)) - minY) / (maxY - minY)) * plotH;
 
-  ctx.font = `500 11px ${FONT_MONO}`;
+  ctx.font = `500 12px ${FONT_MONO}`;
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
   const yTicks = sweep.numClasses > 2 ? [0, 20, 40, 60, 80, 100] : [30, 50, 70, 90, 100];
@@ -1020,30 +1137,38 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
   ctx.fillStyle = COLORS.muted;
   const xTicks = compact ? [0, 25, 50, 75, 100] : [0, 20, 40, 60, 80, 100];
   for (const pct of xTicks) {
-    ctx.fillText(`${pct}%`, xForPct(pct), plotB + 8);
+    if (pct === 100 && compact) {
+      ctx.textAlign = "right";
+      ctx.fillText(`${pct}%`, w - 8, plotB + 8);
+      ctx.textAlign = "center";
+    } else if (pct === 0 && compact) {
+      ctx.textAlign = "left";
+      ctx.fillText(`${pct}%`, pad.left, plotB + 8);
+      ctx.textAlign = "center";
+    } else {
+      ctx.fillText(`${pct}%`, xForPct(pct), plotB + 8);
+    }
   }
-  ctx.font = `500 11px ${FONT_SANS}`;
+  ctx.font = `500 11.5px ${FONT_SANS}`;
   ctx.fillText(
     compact ? "Leaked sources (%)" : "Test sources leaked into training (%)",
     pad.left + plotW / 2,
     plotB + 27,
   );
 
-  // Unseen control dashed reference
   ctx.save();
-  ctx.strokeStyle = COLORS.neutral;
+  ctx.strokeStyle = COLORS.passive;
   ctx.setLineDash([4, 4]);
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(pad.left, yForPct(sweep.unseenAccuracyPct));
   ctx.lineTo(w - pad.right, yForPct(sweep.unseenAccuracyPct));
   ctx.stroke();
   ctx.restore();
 
-  // Active leak vertical hairline
   const vx = xForPct(activeLeakPct);
   ctx.save();
-  ctx.strokeStyle = "rgba(25, 25, 25, 0.24)";
+  ctx.strokeStyle = "rgba(25, 25, 25, 0.22)";
   ctx.setLineDash([3, 3]);
   ctx.lineWidth = 1.2;
   ctx.beginPath();
@@ -1054,10 +1179,10 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
 
   const colorMap = {
     80: COLORS.leak,
-    60: COLORS.ochre,
+    60: COLORS.leak,
     40: COLORS.blue,
     20: COLORS.clean,
-    0: COLORS.purple,
+    0: COLORS.clean,
   };
   const dashMap = { 80: [], 60: [8, 3], 40: [6, 3], 20: [4, 2], 0: [2, 3] };
   const markerMap = { 80: "circle", 60: "square", 40: "square", 20: "diamond", 0: "diamond" };
@@ -1070,7 +1195,7 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
     const isActive = s.overlapPercent === activeOverlap;
     ctx.save();
     ctx.strokeStyle = color;
-    ctx.lineWidth = isActive ? 2.8 : 1.7;
+    ctx.lineWidth = isActive ? 2.4 : 1.7;
     ctx.setLineDash(dash);
     ctx.beginPath();
     s.points.forEach((pt, idx) => {
@@ -1126,21 +1251,21 @@ export function drawStressTestChart(canvas, sweep, { activeLeakPct = 100, active
       line: (dashMap[s.overlapPercent] || []).length === 0,
       text: `${s.overlapPercent}%`,
     }));
-    legendItems.push({ color: COLORS.neutral, dash: [4, 4], text: `Unseen ${sweep.unseenAccuracyPct}%` });
-    drawWrappedLegend(ctx, legendItems, pad.left, w - 10, 14, 17);
+    legendItems.push({ color: COLORS.passive, dash: [4, 4], text: `Unseen ${sweep.unseenAccuracyPct}%` });
+    drawWrappedLegend(ctx, legendItems, pad.left, w - 8, 14, 17);
   } else {
     directLabels.push({
       y: yForPct(sweep.unseenAccuracyPct),
       text: `Unseen ${sweep.unseenAccuracyPct}%`,
-      color: COLORS.neutral,
+      color: COLORS.muted,
       bold: false,
     });
-    const placed = placeDirectLabels(directLabels, pad.top + 6, plotB - 4, 15);
+    const placed = placeDirectLabels(directLabels, pad.top + 6, plotB - 4, 17);
     const labelX = w - pad.right + 10;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
     for (const lbl of placed) {
-      ctx.font = `${lbl.bold ? "600" : "500"} 11px ${FONT_MONO}`;
+      ctx.font = `${lbl.bold ? "600" : "500"} 12px ${FONT_MONO}`;
       ctx.fillStyle = lbl.color;
       ctx.fillText(lbl.text, labelX, lbl.y);
     }
@@ -1154,8 +1279,8 @@ export function drawBootstrapChart(
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const { width: w, height: h, compact } = fitChartCanvas(canvas, 942, 230, { minMobileH: 255 });
-  const pad = { left: 46, right: 20, top: compact ? 42 : 30, bottom: 48 };
+  const { width: w, height: h, compact } = fitChartCanvas(canvas, 920, 230, { minMobileH: 255 });
+  const pad = { left: 46, right: 20, top: compact ? 44 : 30, bottom: 48 };
   const plotW = w - pad.left - pad.right;
   const plotH = h - pad.top - pad.bottom;
   const plotB = h - pad.bottom;
@@ -1166,9 +1291,7 @@ export function drawBootstrapChart(
   if (!boot || !boot.dropHistogram) {
     ctx.fillStyle = COLORS.muted;
     ctx.font = `500 12.5px ${FONT_SANS}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(emptyMessage, w / 2, h / 2);
+    drawWrappedCenteredText(ctx, emptyMessage, w / 2, h / 2, w - 32, 18);
     return;
   }
 
@@ -1180,7 +1303,7 @@ export function drawBootstrapChart(
 
   const ciX1 = xFor(boot.dropPP.ciLow);
   const ciX2 = xFor(boot.dropPP.ciHigh);
-  ctx.fillStyle = "rgba(31, 111, 84, 0.11)";
+  ctx.fillStyle = "rgba(24, 114, 79, 0.11)";
   ctx.fillRect(ciX1, pad.top, Math.max(2, ciX2 - ciX1), plotH);
 
   for (const bin of hist.bins) {
@@ -1188,7 +1311,7 @@ export function drawBootstrapChart(
     const x2 = xFor(bin.high);
     const barH = (bin.count / Math.max(1, hist.maxCount)) * plotH;
     const inCi = bin.high >= boot.dropPP.ciLow && bin.low <= boot.dropPP.ciHigh;
-    ctx.fillStyle = inCi ? COLORS.clean : "#d6d4cc";
+    ctx.fillStyle = inCi ? COLORS.clean : "#d6d8de";
     ctx.fillRect(x1 + 1, plotB - barH, Math.max(2, x2 - x1 - 2), barH);
   }
 
@@ -1217,19 +1340,19 @@ export function drawBootstrapChart(
   ctx.stroke();
 
   ctx.fillStyle = COLORS.inkSoft;
-  ctx.font = `500 11px ${FONT_MONO}`;
+  ctx.font = `500 11.5px ${FONT_MONO}`;
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   const placedXs = [];
-  const minGap = compact ? 58 : 56;
+  const minGap = compact ? 60 : 58;
   for (const v of [0, boot.dropPP.mean, lo, hi]) {
     const x = xFor(v);
     if (placedXs.some((px) => Math.abs(px - x) < minGap)) continue;
     placedXs.push(x);
-    ctx.fillText(`${v.toFixed(1)} pp`, Math.max(pad.left + 12, Math.min(w - pad.right - 18, x)), plotB + 8);
+    ctx.fillText(`${v.toFixed(1)} pp`, Math.max(pad.left + 16, Math.min(w - pad.right - 22, x)), plotB + 8);
   }
   ctx.fillStyle = COLORS.muted;
-  ctx.font = `500 11px ${FONT_SANS}`;
+  ctx.font = `500 11.5px ${FONT_SANS}`;
   ctx.fillText(
     compact ? "Accuracy drop (pp)" : "Bootstrap accuracy drop after same-source exclusion (pp)",
     pad.left + plotW / 2,
@@ -1239,7 +1362,7 @@ export function drawBootstrapChart(
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillStyle = COLORS.ink;
-  ctx.font = `600 11.5px ${FONT_MONO}`;
+  ctx.font = `600 12px ${FONT_MONO}`;
   if (compact) {
     ctx.fillText(`Mean: ${boot.dropPP.mean.toFixed(2)} pp`, pad.left, 13);
     ctx.fillText(`95% CI: [${boot.dropPP.ciLow.toFixed(1)}, ${boot.dropPP.ciHigh.toFixed(1)}] pp`, pad.left, 29);
@@ -1250,4 +1373,354 @@ export function drawBootstrapChart(
       15,
     );
   }
+}
+
+// ===== Pure-DOM Publication SVG Charts (zero innerHTML) =====
+function svgEl(tag, attrs = {}, text = null) {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    node.setAttribute(k, String(v));
+  }
+  if (text !== null && text !== undefined) node.textContent = text;
+  return node;
+}
+
+export function renderRandomLabelsSvg(container) {
+  if (!container) return;
+  const W = 680;
+  const H = 178;
+  const padL = 148;
+  const padR = 82;
+  const plotW = W - padL - padR;
+  const xFor = (pct) => padL + (pct / 100) * plotW;
+
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    class: "editorial-svg",
+    role: "img",
+    "aria-label": "Horizontal bar chart comparing 100-seed synthetic accuracy: Original 100.00%, Placebo 100.00%, Source excluded 50.56%.",
+  });
+
+  // Grid lines & x-axis ticks
+  for (const pct of [0, 50, 100]) {
+    const x = xFor(pct);
+    svg.append(
+      svgEl("line", {
+        x1: x,
+        y1: 20,
+        x2: x,
+        y2: 142,
+        stroke: pct === 50 ? COLORS.passive : COLORS.grid,
+        "stroke-width": pct === 50 ? 1.2 : 1,
+        "stroke-dasharray": pct === 50 ? "4 4" : "none",
+      }),
+      svgEl(
+        "text",
+        {
+          x,
+          y: 162,
+          "text-anchor": "middle",
+          fill: COLORS.muted,
+          "font-family": FONT_MONO,
+          "font-size": 12,
+        },
+        `${pct}%`,
+      ),
+    );
+  }
+  svg.append(
+    svgEl(
+      "text",
+      {
+        x: xFor(50),
+        y: 14,
+        "text-anchor": "middle",
+        fill: COLORS.muted,
+        "font-family": FONT_SANS,
+        "font-size": 11,
+      },
+      "Random chance (50%)",
+    ),
+  );
+
+  const rows = [
+    { label: "Original", pct: 100, color: COLORS.blue, value: "100.00%" },
+    { label: "Placebo", pct: 100, color: COLORS.passive, value: "100.00%" },
+    { label: "Source excluded", pct: 50.56, color: COLORS.clean, value: "50.56%" },
+  ];
+  rows.forEach((row, i) => {
+    const y = 34 + i * 38;
+    svg.append(
+      svgEl(
+        "text",
+        {
+          x: padL - 12,
+          y: y + 14,
+          "text-anchor": "end",
+          fill: i === 2 ? COLORS.ink : COLORS.inkSoft,
+          "font-family": FONT_SANS,
+          "font-size": 13,
+          "font-weight": i === 2 ? 600 : 500,
+        },
+        row.label,
+      ),
+      svgEl("rect", {
+        x: padL,
+        y,
+        width: plotW,
+        height: 22,
+        rx: 3,
+        fill: "#f4f5f7",
+      }),
+      svgEl("rect", {
+        x: padL,
+        y,
+        width: (row.pct / 100) * plotW,
+        height: 22,
+        rx: 3,
+        fill: row.color,
+      }),
+      svgEl(
+        "text",
+        {
+          x: padL + (row.pct / 100) * plotW + 10,
+          y: y + 15,
+          "text-anchor": "start",
+          fill: row.color === COLORS.passive ? COLORS.muted : row.color,
+          "font-family": FONT_MONO,
+          "font-size": 12.5,
+          "font-weight": 600,
+        },
+        row.value,
+      ),
+    );
+  });
+
+  container.replaceChildren(svg);
+}
+
+export function renderZeroOverlapSvg(
+  container,
+  { synthBase = 50.25, synthExcl = 49.8, satBase = 60.95, satExcl = 50.03 } = {},
+) {
+  if (!container) return;
+  const W = 680;
+  const H = 186;
+  const padL = 132;
+  const padR = 64;
+  const plotW = W - padL - padR;
+  const minP = 44;
+  const maxP = 68;
+  const xFor = (pct) => padL + ((pct - minP) / (maxP - minP)) * plotW;
+
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    class: "editorial-svg",
+    role: "img",
+    "aria-label": `Paired comparison at zero pixel overlap: Synthetic moves from ${synthBase}% to ${synthExcl}%, Sentinel-2 drops from ${satBase}% to ${satExcl}%.`,
+  });
+
+  for (const pct of [45, 50, 55, 60, 65]) {
+    const x = xFor(pct);
+    svg.append(
+      svgEl("line", {
+        x1: x,
+        y1: 28,
+        x2: x,
+        y2: 146,
+        stroke: pct === 50 ? COLORS.passive : COLORS.grid,
+        "stroke-width": pct === 50 ? 1.3 : 1,
+        "stroke-dasharray": pct === 50 ? "4 4" : "none",
+      }),
+      svgEl(
+        "text",
+        {
+          x,
+          y: 168,
+          "text-anchor": "middle",
+          fill: COLORS.muted,
+          "font-family": FONT_MONO,
+          "font-size": 12,
+        },
+        `${pct}%`,
+      ),
+    );
+  }
+  svg.append(
+    svgEl(
+      "text",
+      {
+        x: xFor(50),
+        y: 18,
+        "text-anchor": "middle",
+        fill: COLORS.muted,
+        "font-family": FONT_SANS,
+        "font-size": 11.5,
+      },
+      "Chance (50%)",
+    ),
+  );
+
+  // Legend
+  svg.append(
+    svgEl("circle", { cx: padL, cy: 14, r: 5, fill: COLORS.leak }),
+    svgEl("text", { x: padL + 10, y: 18, fill: COLORS.inkSoft, "font-family": FONT_SANS, "font-size": 11.5 }, "Baseline"),
+    svgEl("circle", { cx: padL + 74, cy: 14, r: 5, fill: COLORS.clean }),
+    svgEl("text", { x: padL + 84, y: 18, fill: COLORS.inkSoft, "font-family": FONT_SANS, "font-size": 11.5 }, "Source excluded"),
+  );
+
+  const items = [
+    { label: "Synthetic", sub: "0% pixel overlap", base: synthBase, excl: synthExcl, y: 66 },
+    { label: "Sentinel-2", sub: "0% pixel overlap", base: satBase, excl: satExcl, y: 118 },
+  ];
+  for (const item of items) {
+    const xb = xFor(item.base);
+    const xe = xFor(item.excl);
+    const isReal = item.label === "Sentinel-2";
+    svg.append(
+      svgEl(
+        "text",
+        { x: padL - 14, y: item.y - 2, "text-anchor": "end", fill: COLORS.ink, "font-family": FONT_SANS, "font-size": 13.5, "font-weight": 600 },
+        item.label,
+      ),
+      svgEl(
+        "text",
+        { x: padL - 14, y: item.y + 14, "text-anchor": "end", fill: COLORS.muted, "font-family": FONT_SANS, "font-size": 11 },
+        item.sub,
+      ),
+      svgEl("line", {
+        x1: xb,
+        y1: item.y,
+        x2: xe,
+        y2: item.y,
+        stroke: isReal ? COLORS.leak : COLORS.passive,
+        "stroke-width": isReal ? 3 : 2,
+      }),
+      svgEl("circle", { cx: xe, cy: item.y, r: 6.5, fill: COLORS.clean, stroke: "#fff", "stroke-width": 1.8 }),
+      svgEl("circle", { cx: xb, cy: item.y, r: 6.5, fill: isReal ? COLORS.leak : COLORS.passive, stroke: "#fff", "stroke-width": 1.8 }),
+      svgEl(
+        "text",
+        { x: xb + (xb >= xe ? 11 : -11), y: item.y + 4, "text-anchor": xb >= xe ? "start" : "end", fill: isReal ? COLORS.leak : COLORS.inkSoft, "font-family": FONT_MONO, "font-size": 12, "font-weight": 600 },
+        `${item.base.toFixed(2)}%`,
+      ),
+      svgEl(
+        "text",
+        { x: xe + (xe <= xb ? -11 : 11), y: item.y + (isReal ? -12 : 4), "text-anchor": isReal ? "middle" : xe <= xb ? "end" : "start", fill: COLORS.clean, "font-family": FONT_MONO, "font-size": 12, "font-weight": 600 },
+        `${item.excl.toFixed(2)}%`,
+      ),
+    );
+  }
+
+  container.replaceChildren(svg);
+}
+
+export function renderLeaderboardSlopeSvg(container, realClassResult) {
+  if (!container || !realClassResult) return;
+  const o80 = realClassResult.rows.find((r) => r.conditionId === "overlap80");
+  const unseen = realClassResult.rows.find((r) => r.conditionId === "unseen");
+  if (!o80 || !unseen) return;
+
+  const getPct = (row, id) => row.models.find((m) => m.modelId === id)?.accuracyPct ?? 0;
+  const models = [
+    { id: "knn1", name: "1-NN", color: COLORS.leak, width: 2.8, bold: true },
+    { id: "knn5", name: "5-NN", color: COLORS.blue, width: 2.5, bold: true },
+    { id: "tree", name: "Decision Tree", color: COLORS.passive, width: 1.6, bold: false },
+    { id: "logreg", name: "Logistic Reg.", color: COLORS.passive, width: 1.6, bold: false },
+  ].map((m) => ({ ...m, left: getPct(o80, m.id), right: getPct(unseen, m.id) }));
+  const randomPct = getPct(unseen, "random");
+
+  const W = 720;
+  const H = 310;
+  const xL = 200;
+  const xR = 520;
+  const padT = 46;
+  const padB = 34;
+  const yFor = (pct) => padT + ((96 - pct) / 96) * (H - padT - padB);
+
+  const svg = svgEl("svg", {
+    viewBox: `0 0 ${W} ${H}`,
+    class: "editorial-svg",
+    role: "img",
+    "aria-label": "Slope chart comparing EuroSAT 10-class accuracy from 80% overlap to unseen sources: 1-NN falls from 86.46% to 32.81%, while 5-NN rises to first place at 38.54%.",
+  });
+
+  // Column axes & headers
+  for (const [x, title] of [
+    [xL, "80% overlap"],
+    [xR, "Unseen source images"],
+  ]) {
+    svg.append(
+      svgEl("line", { x1: x, y1: padT - 4, x2: x, y2: H - padB, stroke: COLORS.axis, "stroke-width": 1.2 }),
+      svgEl(
+        "text",
+        { x, y: 24, "text-anchor": "middle", fill: COLORS.ink, "font-family": FONT_SANS, "font-size": 13, "font-weight": 650 },
+        title,
+      ),
+    );
+  }
+
+  // Random-guess floor reference
+  const ry = yFor(randomPct);
+  svg.append(
+    svgEl("line", { x1: xL, y1: ry, x2: xR, y2: ry, stroke: COLORS.passive, "stroke-width": 1.2, "stroke-dasharray": "4 4" }),
+    svgEl(
+      "text",
+      { x: (xL + xR) / 2, y: ry + 16, "text-anchor": "middle", fill: COLORS.muted, "font-family": FONT_MONO, "font-size": 11.5 },
+      `Random guess floor · ${randomPct.toFixed(2)}%`,
+    ),
+  );
+
+  // Draw passive lines first, highlighted lines on top
+  const drawOrder = [...models].sort((a, b) => Number(a.bold) - Number(b.bold));
+  for (const m of drawOrder) {
+    const y1 = yFor(m.left);
+    const y2 = yFor(m.right);
+    svg.append(
+      svgEl("line", {
+        x1: xL,
+        y1,
+        x2: xR,
+        y2,
+        stroke: m.color,
+        "stroke-width": m.width,
+        "stroke-linecap": "round",
+      }),
+      svgEl("circle", { cx: xL, cy: y1, r: m.bold ? 5 : 3.5, fill: m.color, stroke: "#fff", "stroke-width": 1.5 }),
+      svgEl("circle", { cx: xR, cy: y2, r: m.bold ? 5 : 3.5, fill: m.color, stroke: "#fff", "stroke-width": 1.5 }),
+    );
+  }
+
+  const leftLabels = placeDirectLabels(
+    models.map((m) => ({ y: yFor(m.left), text: `${m.name}  ${m.left.toFixed(2)}%`, color: m.bold ? m.color : COLORS.inkSoft, bold: m.bold })),
+    padT + 8,
+    H - padB - 18,
+    20,
+  );
+  const rightLabels = placeDirectLabels(
+    models.map((m) => ({ y: yFor(m.right), text: `${m.right.toFixed(2)}%  ${m.name}`, color: m.bold ? m.color : COLORS.inkSoft, bold: m.bold })),
+    padT + 20,
+    ry - 14,
+    20,
+  );
+
+  for (const lbl of leftLabels) {
+    svg.append(
+      svgEl(
+        "text",
+        { x: xL - 14, y: lbl.y + 4, "text-anchor": "end", fill: lbl.color, "font-family": FONT_SANS, "font-size": 12.5, "font-weight": lbl.bold ? 650 : 500 },
+        lbl.text,
+      ),
+    );
+  }
+  for (const lbl of rightLabels) {
+    svg.append(
+      svgEl(
+        "text",
+        { x: xR + 14, y: lbl.y + 4, "text-anchor": "start", fill: lbl.color, "font-family": FONT_SANS, "font-size": 12.5, "font-weight": lbl.bold ? 650 : 500 },
+        lbl.text,
+      ),
+    );
+  }
+
+  container.replaceChildren(svg);
 }

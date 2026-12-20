@@ -1,4 +1,4 @@
-// Interactive lab panels controller (all DOM nodes built via createElement/textContent, zero innerHTML).
+// Interactive lab panels controller (pure createElement/textContent, zero innerHTML).
 
 import { computeTheoryConvergence, runSourceBootstrap } from "./stats.mjs";
 import { runLeakageStressSweep, runStressTestPoint } from "./stress.mjs";
@@ -8,12 +8,17 @@ import {
   drawConvergenceChart,
   drawLeakageFlow,
   drawStressTestChart,
+  renderLeaderboardSlopeSvg,
+  renderRandomLabelsSvg,
+  renderZeroOverlapSvg,
 } from "./charts.mjs";
 import {
   buildDetectiveChallengeModel,
+  describeExclusionOutcome,
   DETECTIVE_STEPS,
   flowHitTestTestTile,
-  GUIDED_TOUR_STEPS,
+  formatPercent,
+  normalizeStage,
 } from "./ui.mjs";
 
 function el(tag, className, text) {
@@ -23,8 +28,8 @@ function el(tag, className, text) {
   return node;
 }
 
-function metricTile(label, value, detail = "", extraClass = "") {
-  const card = el("div", extraClass ? `split-metric ${extraClass}` : "split-metric");
+function metricTile(label, value, detail = "") {
+  const card = el("div", "split-metric");
   card.append(el("span", "", label), el("strong", "", value));
   if (detail) card.append(el("small", "metric-sub", detail));
   return card;
@@ -40,22 +45,17 @@ export function createLabPanels(doc, callbacks) {
 
   const els = {
     workspaceTabs: $("workspaceTabs"),
-    guidedTourBtn: $("guidedTourBtn"),
-    resetAllBtn: $("resetAllBtn"),
-    guidedTourBar: $("guidedTourBar"),
-    tourStepTitle: $("tourStepTitle"),
-    tourStepText: $("tourStepText"),
-    tourStepShort: $("tourStepShort"),
-    tourProgressFill: $("tourProgressFill"),
-    tourPrevBtn: $("tourPrevBtn"),
-    tourNextBtn: $("tourNextBtn"),
-    tourCloseBtn: $("tourCloseBtn"),
     theoryMetrics: $("theoryMetrics"),
     theoryScopeNote: $("theoryScopeNote"),
     convergenceCanvas: $("convergenceCanvas"),
     toggleLeakageFlowBtn: $("toggleLeakageFlowBtn"),
     flowScoreReadout: $("flowScoreReadout"),
     flowCanvas: $("flowCanvas"),
+    flowBeforeAfter: $("flowBeforeAfter"),
+    flowOutcomeBox: $("flowOutcomeBox"),
+    flowTakeaway: $("flowTakeaway"),
+    statAccuracy: $("statAccuracy"),
+    statCorrect: $("statCorrect"),
     stressDatasetSelect: $("stressDatasetSelect"),
     stressModelSelect: $("stressModelSelect"),
     stressOverlapSelect: $("stressOverlapSelect"),
@@ -74,8 +74,20 @@ export function createLabPanels(doc, callbacks) {
     realClassHighlights: $("realClassHighlights"),
     realClassSummary: $("realClassSummary"),
     realClassTableWrap: $("realClassTableWrap"),
-    realClassPerClassDetails: $("realClassPerClassDetails"),
     realClassPerClassWrap: $("realClassPerClassWrap"),
+    svgStudy1: $("svgStudy1"),
+    svgStudy2: $("svgStudy2"),
+    svgStudy3: $("svgStudy3"),
+    studyRandomLabels: $("studyRandomLabels"),
+    studyZeroOverlap: $("studyZeroOverlap"),
+    studyLeaderboard: $("studyLeaderboard"),
+    studySensitivity: $("studySensitivity"),
+    nestedTheory: $("nestedTheory"),
+    nestedRepro: $("nestedRepro"),
+    nestedZeroTheory: $("nestedZeroTheory"),
+    nestedStress: $("nestedStress"),
+    nestedBootstrap: $("nestedBootstrap"),
+    nestedRand: $("nestedRand"),
     runBootstrapBtn: $("runBootstrapBtn"),
     bootstrapSummary: $("bootstrapSummary"),
     bootstrapMetrics: $("bootstrapMetrics"),
@@ -101,7 +113,6 @@ export function createLabPanels(doc, callbacks) {
     finalModelCBtn: $("finalModelCBtn"),
     finalNeitherBtn: $("finalNeitherBtn"),
     detectiveVerdict: $("detectiveVerdict"),
-    splitAuditDetails: $("splitAuditDetails"),
   };
 
   let flowExcluded = false;
@@ -109,8 +120,6 @@ export function createLabPanels(doc, callbacks) {
   let flowHovered = -1;
   let flowRafId = null;
   let lastFlowKey = "";
-  let tourIndex = -1;
-  let activeTourTargetEl = null;
   let stressRafPending = false;
   let lastTheoryKey = "";
   let lastStressSweepKey = "";
@@ -121,6 +130,8 @@ export function createLabPanels(doc, callbacks) {
   let latestStressSweep = null;
   let latestStressActive = { activeLeakPct: 100, activeOverlap: 80 };
   let cachedRealClass = null;
+  let study1Rendered = false;
+  let study2Rendered = false;
   let cachedBootstrapKey = "";
   let latestBootstrap = null;
   const completedDetectiveSteps = new Set();
@@ -128,8 +139,32 @@ export function createLabPanels(doc, callbacks) {
   let lastContext = null;
   let lastDetectiveModel = null;
 
+  function renderEvidenceSvgs(ctx) {
+    if (!study1Rendered && els.svgStudy1) {
+      renderRandomLabelsSvg(els.svgStudy1);
+      study1Rendered = true;
+    }
+    if (!study2Rendered && els.svgStudy2) {
+      renderZeroOverlapSvg(els.svgStudy2, {
+        synthBase: 50.25,
+        synthExcl: 49.8,
+        satBase: 60.95,
+        satExcl: 50.03,
+      });
+      study2Rendered = true;
+    }
+    if (ctx && normalizeStage(ctx.stage) === "evidence" && els.studyLeaderboard?.open) {
+      renderRealLandCover();
+    }
+  }
+
   function renderTheory(ctx) {
-    const stageVisible = ctx.stage === "explore" || ctx.stage === "all";
+    const visible = Boolean(
+      ctx &&
+      normalizeStage(ctx.stage) === "evidence" &&
+      els.studyRandomLabels?.open &&
+      els.nestedTheory?.open,
+    );
     if (ctx.customEmpty) {
       lastTheoryKey = "";
       latestConv = null;
@@ -137,12 +172,12 @@ export function createLabPanels(doc, callbacks) {
         metricTile(
           "Theory convergence",
           "Awaiting image",
-          "Upload a PNG, JPG, or WebP photo above to compare theory against 1,000 coin-flip rounds.",
+          "Load a PNG, JPEG or WebP photo in Experiment mode first.",
         ),
       );
       els.theoryScopeNote.textContent = "No custom image loaded yet.";
-      if (stageVisible) {
-        drawConvergenceChart(els.convergenceCanvas, null, "Upload a photo above to plot theory convergence.");
+      if (visible) {
+        drawConvergenceChart(els.convergenceCanvas, null, "Upload a photo in Experiment mode to plot theory convergence.");
       }
       return;
     }
@@ -153,11 +188,11 @@ export function createLabPanels(doc, callbacks) {
         metricTile(
           "Theory convergence",
           "Paused",
-          "Reset any active label flip to compare closed-form theory against 1,000 coin-flip rounds.",
+          "Clear any active label flip to compare closed-form theory against 1,000 coin-flip rounds.",
         ),
       );
       els.theoryScopeNote.textContent = "Holds strictly for label-independent 1-NN on balanced coin-flip labels.";
-      if (stageVisible) drawConvergenceChart(els.convergenceCanvas, null);
+      if (visible) drawConvergenceChart(els.convergenceCanvas, null);
       return;
     }
 
@@ -174,45 +209,70 @@ export function createLabPanels(doc, callbacks) {
         metricTile("Same-source rate q", `${conv.sameSourceCount} / ${conv.total}`, `q = ${conv.q.toFixed(4)}`),
         metricTile("Theory 0.5 + 0.5q", `${conv.theoreticalBaselinePct.toFixed(2)}%`, "Exact expected baseline"),
         metricTile(
-          "Measured 1,000-round mean",
+          "1,000-round mean",
           `${conv.measuredBaselinePct.toFixed(2)}%`,
           `Gap: ${gapSign}${conv.gapBaselinePP.toFixed(3)} pp`,
         ),
         metricTile(
-          "After exclusion (theory → mean)",
+          "Excluded (theory → mean)",
           `${conv.theoreticalExcludedPct.toFixed(2)}% → ${conv.measuredExcludedPct.toFixed(2)}%`,
           `Gap: ${conv.gapExcludedPP >= 0 ? "+" : ""}${conv.gapExcludedPP.toFixed(3)} pp`,
         ),
       );
       els.theoryScopeNote.textContent = `${conv.formulaScope} (${ctx.baselineResult.condition.label}, ${ctx.modeLabel}).`;
     }
-    if (stageVisible) drawConvergenceChart(els.convergenceCanvas, latestConv);
+    if (visible) drawConvergenceChart(els.convergenceCanvas, latestConv);
   }
 
   function updateFlowReadout(ctx) {
     if (!ctx) return;
     if (ctx.customEmpty || !ctx.baselineAudit || !ctx.baselineResult) {
       els.toggleLeakageFlowBtn.disabled = true;
-      els.toggleLeakageFlowBtn.textContent = "Remove Leakage";
+      els.toggleLeakageFlowBtn.textContent = "Remove leakage";
       els.toggleLeakageFlowBtn.setAttribute("aria-pressed", "false");
-      els.flowScoreReadout.textContent =
-        "Upload a photo above to trace training-to-test leakage on your own image.";
+      if (els.flowBeforeAfter) els.flowBeforeAfter.hidden = true;
+      if (els.flowOutcomeBox) els.flowOutcomeBox.hidden = true;
+      els.flowScoreReadout.textContent = "Upload a photo to trace training-to-test leakage.";
       return;
     }
     els.toggleLeakageFlowBtn.disabled = false;
     const aud = ctx.baselineAudit;
-    const pctBase = Math.round((aud.baselineCorrect / aud.total) * 10000) / 100;
-    const pctExcl = Math.round((aud.excludedCorrect / aud.total) * 10000) / 100;
-    els.toggleLeakageFlowBtn.textContent = flowExcluded ? "Restore Baseline" : "Remove Leakage";
+    const pctBase = formatPercent(aud.baselineCorrect, aud.total);
+    const pctExcl = formatPercent(aud.excludedCorrect, aud.total);
+
+    els.toggleLeakageFlowBtn.textContent = flowExcluded ? "Restore baseline" : "Remove leakage";
     els.toggleLeakageFlowBtn.setAttribute("aria-pressed", String(flowExcluded));
-    const flipNote =
-      ctx.flipTrainIndex !== null ? " · Clean baseline shown (active flip ignored)." : "";
+
+    if (els.statAccuracy && els.statCorrect && els.flowBeforeAfter) {
+      if (flowExcluded) {
+        els.statAccuracy.textContent = pctExcl;
+        els.flowBeforeAfter.textContent = `from ${pctBase}`;
+        els.flowBeforeAfter.hidden = false;
+        els.statCorrect.textContent = `${aud.baselineCorrect} / ${aud.total} → ${aud.excludedCorrect} / ${aud.total}`;
+      } else {
+        els.statAccuracy.textContent = formatPercent(ctx.currentCorrectCount ?? aud.baselineCorrect, aud.total);
+        els.flowBeforeAfter.hidden = true;
+        els.statCorrect.textContent = `${ctx.currentCorrectCount ?? aud.baselineCorrect} / ${aud.total} correct`;
+      }
+    }
+
+    if (els.flowOutcomeBox && els.flowTakeaway) {
+      if (flowExcluded) {
+        els.flowTakeaway.textContent = describeExclusionOutcome(ctx.baselineResult, aud);
+        els.flowOutcomeBox.hidden = false;
+      } else {
+        els.flowOutcomeBox.hidden = true;
+      }
+    }
+
+    const flipNote = ctx.flipTrainIndex !== null ? " · Clean baseline shown (active flip ignored)." : "";
     els.flowScoreReadout.textContent = flowExcluded
-      ? `Leakage removed: ${pctExcl}% (${aud.excludedCorrect}/${aud.total}) · ${aud.changedCount} prediction(s) flipped vs baseline ${pctBase}%.${flipNote}`
-      : `Baseline: ${pctBase}% (${aud.baselineCorrect}/${aud.total}) · ${ctx.baselineResult.sameSourceCount}/${aud.total} same-source connections.${flipNote}`;
+      ? `Leakage removed: ${pctExcl} (${aud.excludedCorrect}/${aud.total}) · ${aud.changedCount} prediction(s) changed vs baseline ${pctBase}.${flipNote}`
+      : `Baseline: ${pctBase} (${aud.baselineCorrect}/${aud.total}) · ${ctx.baselineResult.sameSourceCount}/${aud.total} same-source matches.${flipNote}`;
   }
 
   function drawFlowFrame(ctx) {
+    if (!ctx) return;
     if (ctx.customEmpty || !ctx.baselineResult || !ctx.baselineAudit) {
       drawLeakageFlow(els.flowCanvas, null, null, {
         emptyMessage: "Upload a photo above to render Leakage Flow.",
@@ -220,11 +280,13 @@ export function createLabPanels(doc, callbacks) {
       updateFlowReadout(ctx);
       return;
     }
-    drawLeakageFlow(els.flowCanvas, ctx.baselineResult, ctx.baselineAudit, {
-      progress: flowProgress,
-      selectedTest: ctx.selectedTest,
-      hoveredTest: flowHovered,
-    });
+    if (normalizeStage(ctx.stage) === "experiment") {
+      drawLeakageFlow(els.flowCanvas, ctx.baselineResult, ctx.baselineAudit, {
+        progress: flowProgress,
+        selectedTest: ctx.selectedTest,
+        hoveredTest: flowHovered,
+      });
+    }
     updateFlowReadout(ctx);
   }
 
@@ -234,6 +296,9 @@ export function createLabPanels(doc, callbacks) {
       flowRafId = null;
     }
     if (!lastContext) return;
+    if (typeof callbacks.onFlowExcludedChange === "function") {
+      callbacks.onFlowExcludedChange(flowExcluded);
+    }
     if (prefersReducedMotion() || typeof requestAnimationFrame !== "function") {
       flowProgress = target;
       drawFlowFrame(lastContext);
@@ -241,7 +306,7 @@ export function createLabPanels(doc, callbacks) {
     }
     const start = flowProgress;
     const startTime = typeof performance !== "undefined" ? performance.now() : Date.now();
-    const duration = 420;
+    const duration = 680;
     const tick = (now) => {
       const elapsed = now - startTime;
       const raw = Math.min(1, elapsed / duration);
@@ -257,7 +322,18 @@ export function createLabPanels(doc, callbacks) {
     flowRafId = requestAnimationFrame(tick);
   }
 
+  function isStressVisible() {
+    return Boolean(
+      lastContext &&
+      normalizeStage(lastContext.stage) === "evidence" &&
+      els.studySensitivity?.open &&
+      els.nestedStress?.open,
+    );
+  }
+
   function renderStressTest(force = false) {
+    const visible = isStressVisible();
+    if (!force && !visible) return;
     const datasetMode = els.stressDatasetSelect.value;
     const modelId = els.stressModelSelect.value;
     const overlapPercent = Number(els.stressOverlapSelect.value);
@@ -268,12 +344,12 @@ export function createLabPanels(doc, callbacks) {
 
     const pixelSeed = lastContext && lastContext.mode === "synthetic" ? lastContext.pixelSeed : 1;
     const labelRound = lastContext ? lastContext.labelRound : 0;
-    const overlaps = overlapPercent === 80 || overlapPercent === 40 || overlapPercent === 0
-      ? [80, 40, 0]
-      : [80, overlapPercent, 0];
+    const overlaps =
+      overlapPercent === 80 || overlapPercent === 40 || overlapPercent === 0
+        ? [80, 40, 0]
+        : [80, overlapPercent, 0];
     const sweepKey = `${datasetMode}|${modelId}|${overlaps.join(",")}|${labelNoisePct}|${pixelSeed}|${labelRound}`;
     const pointKey = `${sweepKey}|${overlapPercent}|${leakFractionPct}`;
-    const stageVisible = !lastContext || lastContext.stage === "explore" || lastContext.stage === "all";
 
     const sweepChanged = force || sweepKey !== lastStressSweepKey || !latestStressSweep;
     if (sweepChanged) {
@@ -302,26 +378,18 @@ export function createLabPanels(doc, callbacks) {
       });
       const inflSign = pt.inflationPP >= 0 ? "+" : "";
       els.stressMetrics.replaceChildren(
+        metricTile("Leaked sources", `${pt.leakedSourceCount} / ${pt.total}`, `${pt.leakFractionPct}% of test sources`),
+        metricTile("Active accuracy", `${pt.accuracyPct}%`, `${pt.correctCount} / ${pt.total} correct`),
         metricTile(
-          "Leaked sources",
-          `${pt.leakedSourceCount} / ${pt.total}`,
-          `${pt.leakFractionPct}% of test sources`,
-        ),
-        metricTile(
-          "Active accuracy",
-          `${pt.accuracyPct}%`,
-          `${pt.correctCount} / ${pt.total} correct`,
-        ),
-        metricTile(
-          "Unseen control (0% leak)",
+          "Unseen control",
           `${pt.unseenAccuracyPct}%`,
-          pt.noiseCount === 0 ? "Clean training labels" : `Same noise (${pt.noiseCount} train flips)`,
+          pt.noiseCount === 0 ? "Clean training labels" : `${pt.noiseCount} train flips`,
         ),
         metricTile(
           "Leakage inflation",
           `${inflSign}${pt.inflationPP.toFixed(2)} pp`,
           pt.sameSourceNeighbourCount !== null
-            ? `${pt.sameSourceNeighbourCount}/${pt.total} same-src neighbours`
+            ? `${pt.sameSourceNeighbourCount}/${pt.total} same-src`
             : pt.sameSourceVoteSharePct !== null
               ? `Same-src vote share: ${pt.sameSourceVoteSharePct}%`
               : `Model: ${modelId}`,
@@ -330,7 +398,7 @@ export function createLabPanels(doc, callbacks) {
     }
 
     latestStressActive = { activeLeakPct: leakFractionPct, activeOverlap: overlapPercent };
-    if (latestStressSweep && (sweepChanged || pointChanged || stageVisible)) {
+    if (latestStressSweep && visible) {
       drawStressTestChart(els.stressCanvas, latestStressSweep, latestStressActive);
     }
   }
@@ -340,7 +408,7 @@ export function createLabPanels(doc, callbacks) {
     stressRafPending = true;
     const run = () => {
       stressRafPending = false;
-      renderStressTest();
+      renderStressTest(true);
     };
     if (typeof requestAnimationFrame === "function") requestAnimationFrame(run);
     else run();
@@ -364,13 +432,13 @@ export function createLabPanels(doc, callbacks) {
     const suite = cachedMultiModelSuite;
     const flipNote = lastContext.flipTrainIndex !== null ? " (clean baseline; active flip ignored)" : "";
     els.multiModelSummary.textContent =
-      `Evaluated on ${lastContext.modeLabel} · ${suite.conditionLabel} vs Unseen control (coin-flip labels, 50% chance).${flipNote}`;
+      `Active coin-flip split: ${lastContext.modeLabel} · ${suite.conditionLabel} vs Unseen control.${flipNote}`;
 
     if (!needsCompute) return;
     const table = el("table", "live-table");
     const thead = el("thead");
     const hr = el("tr");
-    for (const h of ["Model", "Active condition", "Unseen control", "Leakage inflation (pp)", "Same-src / vote share"]) {
+    for (const h of ["Model", "Active condition", "Unseen control", "Inflation (pp)", "Same-src / votes"]) {
       hr.append(el("th", "", h));
     }
     thead.append(hr);
@@ -382,7 +450,7 @@ export function createLabPanels(doc, callbacks) {
         m.sameSourceCount !== null
           ? `${m.sameSourceCount}/${m.total}`
           : m.sameSourceVoteSharePct !== null
-            ? `${m.sameSourceVoteSharePct}% of votes`
+            ? `${m.sameSourceVoteSharePct}%`
             : "—";
       tr.append(
         el("td", "", m.label),
@@ -402,47 +470,32 @@ export function createLabPanels(doc, callbacks) {
       cachedRealClass = runRealLandCoverExperiment();
     }
     const res = cachedRealClass;
+    if (els.svgStudy3) {
+      renderLeaderboardSlopeSvg(els.svgStudy3, res);
+    }
     const rev = res.leaderboardReversal;
-    const overlap80Row = res.rows.find((row) => row.conditionId === "overlap80");
     const unseenRow = res.rows.find((row) => row.conditionId === "unseen");
+    const overlap80Row = res.rows.find((row) => row.conditionId === "overlap80");
     const unseenRandom = unseenRow ? unseenRow.models.find((m) => m.modelId === "random") : null;
     if (els.realClassHighlights && rev && rev.detected) {
       const o80Knn5 = overlap80Row ? overlap80Row.models.find((m) => m.modelId === "knn5") : null;
       const leakyPill = el("div", "reversal-pill reversal-pill-leaky");
       leakyPill.append(
         el("strong", "", `80% overlap: ${rev.leakyWinner.shortLabel} leads · ${rev.leakyWinner.accuracyPct}%`),
-        el(
-          "span",
-          "",
-          o80Knn5
-            ? `${o80Knn5.shortLabel}: ${o80Knn5.accuracyPct}% · same-source crops inflate 1-NN`
-            : "Same-source crops inflate 1-NN",
-        ),
+        el("span", "", o80Knn5 ? `${o80Knn5.shortLabel}: ${o80Knn5.accuracyPct}%` : "Same-source crops inflate 1-NN"),
       );
       const cleanPill = el("div", "reversal-pill reversal-pill-clean");
       cleanPill.append(
-        el("strong", "", `Unseen source images: ${rev.unseenWinner.shortLabel} leads · ${rev.unseenWinner.accuracyPct}%`),
-        el(
-          "span",
-          "",
-          `${rev.leakyWinner.shortLabel} drops to ${rev.leakyWinnerOnUnseen.accuracyPct}% — last among 4 learned classifiers${unseenRandom ? ` (random floor ${unseenRandom.accuracyPct}%)` : ""}`,
-        ),
+        el("strong", "", `Unseen sources: ${rev.unseenWinner.shortLabel} leads · ${rev.unseenWinner.accuracyPct}%`),
+        el("span", "", `${rev.leakyWinner.shortLabel} falls to ${rev.leakyWinnerOnUnseen.accuracyPct}% (last of 4 learned models)`),
       );
       els.realClassHighlights.replaceChildren(leakyPill, cleanPill);
     }
     if (rev && rev.detected) {
-      const randomFloorNote = unseenRandom
-        ? ` (above only the ${unseenRandom.accuracyPct}% random-guess floor; `
-        : " (";
+      const floorText = unseenRandom ? ` (random floor ${unseenRandom.accuracyPct}%)` : "";
       els.realClassSummary.textContent =
-        `Leaderboard reversal across ${res.totalPerCondition} locked EuroSAT Sentinel-2 patches (10 real land-cover classes, 10% chance): ` +
-        `at 80% overlap, ${rev.leakyWinner.shortLabel} wins (${rev.leakyWinner.accuracyPct}%); ` +
-        `on Unseen source images, ${rev.unseenWinner.shortLabel} wins (${rev.unseenWinner.accuracyPct}%) while ` +
-        `${rev.leakyWinner.shortLabel} drops to last among the four learned classifiers at ${rev.leakyWinnerOnUnseen.accuracyPct}%` +
-        `${randomFloorNote}+${(rev.leakyWinner.accuracyPct - rev.leakyWinnerOnUnseen.accuracyPct).toFixed(2)} pp inflation).`;
-    } else {
-      els.realClassSummary.textContent =
-        `3-fold source-rotated real EuroSAT 10-class experiment (${res.totalPerCondition} locked test predictions per condition).`;
+        `1-NN drops from ${rev.leakyWinner.accuracyPct}% at 80% overlap to ${rev.leakyWinnerOnUnseen.accuracyPct}% on unseen sources ` +
+        `(−${(rev.leakyWinner.accuracyPct - rev.leakyWinnerOnUnseen.accuracyPct).toFixed(2)} pp), while ${rev.unseenWinner.shortLabel} leads at ${rev.unseenWinner.accuracyPct}%${floorText}.`;
     }
 
     const table = el("table", "live-table");
@@ -455,7 +508,7 @@ export function createLabPanels(doc, callbacks) {
     const tbody = el("tbody");
     for (const row of res.rows) {
       const byId = Object.fromEntries(row.models.map((m) => [m.modelId, m]));
-      const tr = el("tr", row.conditionId === "overlap0" || row.conditionId === "unseen" ? "is-active-row" : "");
+      const tr = el("tr", row.conditionId === "overlap80" || row.conditionId === "unseen" ? "is-active-row" : "");
       tr.append(
         el("td", "", row.label),
         el("td", "", `${row.sameSourceKnn1}/${row.total}`),
@@ -514,13 +567,13 @@ export function createLabPanels(doc, callbacks) {
     latestBootstrap = boot;
 
     els.bootstrapSummary.textContent =
-      `${boot.replicates.toLocaleString("en-US")} source-level bootstrap replicates (${lastContext.modeLabel}, ${lastContext.baselineResult.condition.label}): ` +
-      `accuracy drop mean ${boot.dropPP.mean.toFixed(2)} pp, 95% CI [${boot.dropPP.ciLow.toFixed(2)}, ${boot.dropPP.ciHigh.toFixed(2)}] pp.`;
+      `1,000 source-level bootstraps (${lastContext.modeLabel}, ${lastContext.baselineResult.condition.label}): ` +
+      `drop mean ${boot.dropPP.mean.toFixed(2)} pp, 95% CI [${boot.dropPP.ciLow.toFixed(2)}, ${boot.dropPP.ciHigh.toFixed(2)}] pp.`;
     els.bootstrapMetrics.replaceChildren(
       metricTile("Baseline 95% CI", `[${boot.baselinePct.ciLow}%, ${boot.baselinePct.ciHigh}%]`, `Mean ${boot.baselinePct.mean}%`),
       metricTile("Excluded 95% CI", `[${boot.excludedPct.ciLow}%, ${boot.excludedPct.ciHigh}%]`, `Mean ${boot.excludedPct.mean}%`),
-      metricTile("Actual drop 95% CI", `[${boot.dropPP.ciLow}, ${boot.dropPP.ciHigh}] pp`, `Median ${boot.dropPP.median} pp`),
-      metricTile("Expected drop (0.5q)", `[${boot.expectedDropPP.ciLow}, ${boot.expectedDropPP.ciHigh}] pp`, `Same-src mean ${boot.sameSourceRatePct.mean}%`),
+      metricTile("Drop 95% CI", `[${boot.dropPP.ciLow}, ${boot.dropPP.ciHigh}] pp`, `Median ${boot.dropPP.median} pp`),
+      metricTile("Expected (0.5q)", `[${boot.expectedDropPP.ciLow}, ${boot.expectedDropPP.ciHigh}] pp`, `Same-src ${boot.sameSourceRatePct.mean}%`),
     );
     drawBootstrapChart(els.bootstrapCanvas, boot);
 
@@ -593,13 +646,12 @@ export function createLabPanels(doc, callbacks) {
       els.challengeAccB.textContent = "—";
       els.challengeAccC.textContent = "—";
       els.challengeReveal.hidden = true;
-      els.challengeRevealText.textContent = "";
       els.detectiveFinalRow.hidden = true;
       els.detectiveVerdict.hidden = true;
-      for (const btn of detectiveButtons) btn.disabled = true;
+      for (const btn of detectiveButtons) if (btn) btn.disabled = true;
       return;
     }
-    for (const btn of detectiveButtons) btn.disabled = false;
+    for (const btn of detectiveButtons) if (btn) btn.disabled = false;
     const subtleResult = ctx.mode === "satellite" ? ctx.overlap0Result : ctx.overlap40Result;
     const model = buildDetectiveChallengeModel({
       highResult: ctx.overlap80Result,
@@ -621,7 +673,6 @@ export function createLabPanels(doc, callbacks) {
 
     if (ctx.challengeChoice === null) {
       els.challengeReveal.hidden = true;
-      els.challengeRevealText.textContent = "";
       els.detectiveFinalRow.hidden = true;
       els.detectiveVerdict.hidden = true;
     } else {
@@ -639,114 +690,99 @@ export function createLabPanels(doc, callbacks) {
     }
   }
 
-  function clearTourHighlight() {
-    if (activeTourTargetEl) {
-      activeTourTargetEl.classList.remove("tour-highlight");
-      activeTourTargetEl = null;
-    }
-  }
-
-  function closeTour({ restoreFocus = false } = {}) {
-    tourIndex = -1;
-    clearTourHighlight();
-    renderTourBar();
-    if (restoreFocus && els.guidedTourBtn) els.guidedTourBtn.focus();
-  }
-
-  function renderTourBar() {
-    const isOpen = tourIndex >= 0 && tourIndex < GUIDED_TOUR_STEPS.length;
-    if (doc.body && doc.body.classList) {
-      doc.body.classList.toggle("has-tour-bar", isOpen);
-    }
-    if (!isOpen) {
-      els.guidedTourBar.hidden = true;
-      clearTourHighlight();
-      return;
-    }
-    const step = GUIDED_TOUR_STEPS[tourIndex];
-    els.guidedTourBar.hidden = false;
-    els.tourStepTitle.textContent = step.title;
-    els.tourStepText.textContent = step.summary;
-    if (els.tourStepShort) {
-      els.tourStepShort.textContent = step.shortSummary || step.summary;
-    }
-    if (els.tourProgressFill) {
-      els.tourProgressFill.style.width = `${Math.round(((tourIndex + 1) / GUIDED_TOUR_STEPS.length) * 100)}%`;
-    }
-    els.tourPrevBtn.disabled = tourIndex === 0;
-    els.tourNextBtn.textContent = tourIndex === GUIDED_TOUR_STEPS.length - 1 ? "Done" : "Next →";
-  }
-
-  function applyTourStep(idx) {
-    tourIndex = idx;
-    clearTourHighlight();
-    if (idx >= 0 && idx < GUIDED_TOUR_STEPS.length) {
-      const step = GUIDED_TOUR_STEPS[idx];
-      callbacks.onApplyTourStep(step);
-      if (step.id === "real-class") {
-        renderRealLandCover();
-      }
-      const targetId =
-        step.id === "flow"
-          ? "flowCard"
-          : step.id === "satellite0"
-            ? "theoryCard"
-            : step.id === "real-class"
-              ? "multiModelCard"
-              : "splitRepairSection";
-      const targetEl = $(targetId);
-      if (targetEl) {
-        activeTourTargetEl = targetEl;
-        targetEl.classList.add("tour-highlight");
-        const highlights = els.realClassHighlights;
-        const narrow = doc.defaultView?.matchMedia?.("(max-width: 640px)")?.matches;
-        const scrollTarget = step.id === "real-class" && narrow && highlights?.childElementCount
-          ? highlights
-          : targetEl;
-        if (typeof scrollTarget.scrollIntoView === "function") {
-          scrollTarget.scrollIntoView({
-            behavior: prefersReducedMotion() ? "auto" : "smooth",
-            block: "start",
-          });
-        }
-      }
-    }
-    renderTourBar();
-  }
-
   function renderWorkspaceStage(stage) {
+    const active = normalizeStage(stage);
     els.workspaceTabs.querySelectorAll("button").forEach((btn) => {
-      btn.setAttribute("aria-pressed", String(btn.dataset.stage === stage));
+      btn.setAttribute("aria-pressed", String(btn.dataset.stage === active));
     });
     doc.querySelectorAll("[data-workspace]").forEach((section) => {
-      section.hidden = stage !== "all" && section.dataset.workspace !== stage;
+      section.hidden = section.dataset.workspace !== active;
     });
-    if (stage === "repair" || stage === "all") {
-      els.splitAuditDetails.open = true;
+  }
+
+  function openStudy(studyId) {
+    const map = {
+      "random-labels": els.studyRandomLabels,
+      "zero-overlap": els.studyZeroOverlap,
+      leaderboard: els.studyLeaderboard,
+      sensitivity: els.studySensitivity,
+    };
+    for (const [key, node] of Object.entries(map)) {
+      if (!node) continue;
+      node.open = key === studyId;
+    }
+    if (studyId === "leaderboard") {
+      renderRealLandCover();
     }
   }
 
+  // Wire top navigation tabs
   els.workspaceTabs.querySelectorAll("button").forEach((btn) => {
     btn.addEventListener("click", () => callbacks.onSelectStage(btn.dataset.stage));
   });
-  els.guidedTourBtn.addEventListener("click", () => applyTourStep(0));
-  els.tourPrevBtn.addEventListener("click", () => {
-    if (tourIndex > 0) applyTourStep(tourIndex - 1);
-  });
-  els.tourNextBtn.addEventListener("click", () => {
-    if (tourIndex < GUIDED_TOUR_STEPS.length - 1) applyTourStep(tourIndex + 1);
-    else closeTour({ restoreFocus: true });
-  });
-  els.tourCloseBtn.addEventListener("click", () => closeTour({ restoreFocus: true }));
-  els.resetAllBtn.addEventListener("click", () => {
-    closeTour();
-    flowExcluded = false;
-    flowProgress = 0;
-    finalChoice = null;
-    completedDetectiveSteps.clear();
-    callbacks.onResetAll();
-  });
 
+  // Wire lazy redraws when <details> disclosures open
+  if (els.nestedTheory) {
+    els.nestedTheory.addEventListener("toggle", () => {
+      if (els.nestedTheory.open && lastContext) renderTheory(lastContext);
+    });
+  }
+  if (els.nestedRepro) {
+    els.nestedRepro.addEventListener("toggle", () => {
+      if (els.nestedRepro.open && typeof callbacks.onRedrawRepro === "function") {
+        callbacks.onRedrawRepro();
+      }
+    });
+  }
+  if (els.studyLeaderboard) {
+    els.studyLeaderboard.addEventListener("toggle", () => {
+      if (els.studyLeaderboard.open) renderRealLandCover();
+      if (typeof callbacks.onStudyToggle === "function") {
+        callbacks.onStudyToggle("leaderboard", els.studyLeaderboard.open);
+      }
+    });
+  }
+  for (const [id, node] of [
+    ["random-labels", els.studyRandomLabels],
+    ["zero-overlap", els.studyZeroOverlap],
+    ["sensitivity", els.studySensitivity],
+  ]) {
+    if (!node) continue;
+    node.addEventListener("toggle", () => {
+      if (node.open && id === "sensitivity" && els.nestedStress?.open) renderStressTest(true);
+      if (node.open && id === "random-labels" && els.nestedTheory?.open && lastContext) {
+        renderTheory(lastContext);
+      }
+      if (typeof callbacks.onStudyToggle === "function") {
+        callbacks.onStudyToggle(id, node.open);
+      }
+    });
+  }
+  if (els.nestedStress) {
+    els.nestedStress.addEventListener("toggle", () => {
+      if (els.nestedStress.open) renderStressTest(true);
+    });
+  }
+  if (els.nestedBootstrap) {
+    els.nestedBootstrap.addEventListener("toggle", () => {
+      if (els.nestedBootstrap.open) {
+        drawBootstrapChart(
+          els.bootstrapCanvas,
+          lastContext && !lastContext.customEmpty ? latestBootstrap : null,
+          lastContext?.customEmpty ? "Upload a photo in Experiment mode to plot 95% CI." : undefined,
+        );
+      }
+    });
+  }
+  if (els.nestedRand) {
+    els.nestedRand.addEventListener("toggle", () => {
+      if (els.nestedRand.open && typeof callbacks.onRedrawRand === "function") {
+        callbacks.onRedrawRand();
+      }
+    });
+  }
+
+  // Flow keyboard navigation
   els.flowCanvas.addEventListener("keydown", (event) => {
     if (!lastContext || lastContext.customEmpty || !lastContext.baselineResult) return;
     let next = lastContext.selectedTest;
@@ -827,7 +863,11 @@ export function createLabPanels(doc, callbacks) {
     const idx = flowHitTestTestTile(coords.x, coords.y, coords.logicalW, coords.logicalH);
     if (idx >= 0) {
       markDetectiveStep("inspect");
-      callbacks.onInspectTileFromFlow(idx);
+      if (typeof callbacks.onFocusTileFromFlow === "function") {
+        callbacks.onFocusTileFromFlow(idx);
+      } else {
+        callbacks.onInspectTileFromFlow(idx);
+      }
     }
   });
 
@@ -844,7 +884,7 @@ export function createLabPanels(doc, callbacks) {
   els.stressQuickChips.querySelectorAll("button").forEach((btn) => {
     btn.addEventListener("click", () => {
       els.stressLeakSlider.value = btn.dataset.leakPct;
-      renderStressTest();
+      renderStressTest(true);
     });
   });
 
@@ -903,19 +943,23 @@ export function createLabPanels(doc, callbacks) {
   function redrawCharts() {
     if (!lastContext) return;
     drawFlowFrame(lastContext);
-    drawConvergenceChart(
-      els.convergenceCanvas,
-      latestConv,
-      lastContext.customEmpty ? "Upload a photo above to plot theory convergence." : undefined,
-    );
-    if (latestStressSweep) {
+    if (els.nestedTheory?.open && normalizeStage(lastContext.stage) === "evidence") {
+      drawConvergenceChart(
+        els.convergenceCanvas,
+        latestConv,
+        lastContext.customEmpty ? "Upload a photo in Experiment mode to plot theory convergence." : undefined,
+      );
+    }
+    if (latestStressSweep && isStressVisible()) {
       drawStressTestChart(els.stressCanvas, latestStressSweep, latestStressActive);
     }
-    drawBootstrapChart(
-      els.bootstrapCanvas,
-      latestBootstrap,
-      lastContext.customEmpty ? "Upload a photo above to plot 95% CI." : undefined,
-    );
+    if (els.nestedBootstrap?.open && normalizeStage(lastContext.stage) === "evidence") {
+      drawBootstrapChart(
+        els.bootstrapCanvas,
+        latestBootstrap,
+        lastContext.customEmpty ? "Upload a photo in Experiment mode to plot 95% CI." : undefined,
+      );
+    }
   }
 
   function renderChartTo(chartKey, targetCanvas) {
@@ -934,14 +978,21 @@ export function createLabPanels(doc, callbacks) {
       return "Leakage Flow — 128 training rows → 64 locked test tiles";
     }
     if (chartKey === "convergence") {
+      if (!latestConv && !lastContext.customEmpty && lastContext.baselineResult && lastContext.baselineAudit && lastContext.flipTrainIndex === null) {
+        latestConv = computeTheoryConvergence(lastContext.baselineResult, lastContext.baselineAudit, {
+          maxRounds: 1000,
+          startRound: 0,
+        });
+      }
       drawConvergenceChart(
         targetCanvas,
         lastContext.customEmpty ? null : latestConv,
-        lastContext.customEmpty ? "Upload a photo above to plot theory convergence." : undefined,
+        lastContext.customEmpty ? "Upload a photo in Experiment mode to plot theory convergence." : undefined,
       );
       return "Theory vs measurement convergence (1,000 coin-flip rounds)";
     }
     if (chartKey === "stress") {
+      if (!latestStressSweep) renderStressTest(true);
       if (latestStressSweep) {
         drawStressTestChart(targetCanvas, latestStressSweep, latestStressActive);
       }
@@ -951,7 +1002,7 @@ export function createLabPanels(doc, callbacks) {
       drawBootstrapChart(
         targetCanvas,
         lastContext.customEmpty ? null : latestBootstrap,
-        lastContext.customEmpty ? "Upload a photo above to plot 95% CI." : undefined,
+        lastContext.customEmpty ? "Upload a photo in Experiment mode to plot 95% CI." : undefined,
       );
       return "Source-level bootstrap 95% confidence interval";
     }
@@ -971,14 +1022,17 @@ export function createLabPanels(doc, callbacks) {
       flowProgress = 0;
       flowHovered = -1;
       lastFlowKey = flowKey;
+      if (typeof callbacks.onFlowExcludedChange === "function") {
+        callbacks.onFlowExcludedChange(false);
+      }
     }
     lastContext = ctx;
     renderWorkspaceStage(ctx.stage);
+    renderEvidenceSvgs(ctx);
     renderTheory(ctx);
     drawFlowFrame(ctx);
-    renderStressTest();
+    if (isStressVisible()) renderStressTest(false);
     renderDetective(ctx);
-    renderTourBar();
     els.runMultiModelBtn.disabled = Boolean(ctx.customEmpty);
     els.runBootstrapBtn.disabled = Boolean(ctx.customEmpty);
     if (ctx.customEmpty) {
@@ -986,33 +1040,33 @@ export function createLabPanels(doc, callbacks) {
       cachedMultiModelSuite = null;
       els.multiModelTableWrap.replaceChildren();
       els.multiModelSummary.textContent =
-        "Upload a photo above to evaluate all 5 classifiers on your own image (EuroSAT 10-class below runs independently).";
+        "Load a photo in Experiment mode to compare 5 classifiers on your own image.";
       latestBootstrap = null;
       cachedBootstrapKey = "";
       els.bootstrapSummary.textContent =
-        "Upload a photo above to run 1,000 source-level bootstrap replicates on your own image.";
+        "Load a photo in Experiment mode to run 1,000 source-level bootstrap replicates.";
       els.bootstrapMetrics.replaceChildren();
       els.cohortTableWrap.replaceChildren();
-      if (ctx.stage === "repair" || ctx.stage === "all") {
-        drawBootstrapChart(els.bootstrapCanvas, null, "Upload a photo above to plot 95% CI.");
+      if (normalizeStage(ctx.stage) === "evidence" && els.nestedBootstrap?.open) {
+        drawBootstrapChart(els.bootstrapCanvas, null, "Upload a photo in Experiment mode to plot 95% CI.");
       }
       return;
     }
-    if (!els.multiModelTableWrap.hidden && els.multiModelTableWrap.children.length > 0) {
+    if (els.multiModelTableWrap.children.length > 0) {
       renderMultiModelOnActive();
     }
     if (latestBootstrap && getLatestBootstrapFor(ctx) === null) {
       latestBootstrap = null;
       cachedBootstrapKey = "";
-      drawBootstrapChart(els.bootstrapCanvas, null);
+      if (els.nestedBootstrap?.open) drawBootstrapChart(els.bootstrapCanvas, null);
       els.bootstrapSummary.textContent =
         ctx.flipTrainIndex !== null
-          ? "Active label flip paused source-level bootstrap — clear the flip to recompute on the clean baseline."
-          : "Dataset or condition changed — click 'Run 1,000 source bootstraps' to recompute 95% CIs.";
+          ? "Active label flip paused source-level bootstrap — clear the flip to recompute."
+          : "Dataset or condition changed — click 'Run 1,000 bootstraps' to recompute 95% CIs.";
       els.bootstrapMetrics.replaceChildren();
       els.cohortTableWrap.replaceChildren();
     }
-    if (ctx.stage === "repair" || ctx.stage === "all") {
+    if (normalizeStage(ctx.stage) === "evidence" && els.nestedBootstrap?.open) {
       drawBootstrapChart(els.bootstrapCanvas, latestBootstrap);
     }
   }
@@ -1022,8 +1076,8 @@ export function createLabPanels(doc, callbacks) {
     setSelectedTile,
     redrawCharts,
     renderChartTo,
-    closeTour,
-    isTourOpen: () => tourIndex >= 0,
+    openStudy,
+    isFlowExcluded: () => flowExcluded,
     markDetectiveStep,
     resetDetective,
     getLatestBootstrapFor,

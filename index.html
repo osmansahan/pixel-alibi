@@ -4,629 +4,780 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Pixel Alibi — Explore data leakage in image splits</title>
-<meta name="description" content="Explore how reusing image sources can inflate evaluation scores. Compare synthetic data and Sentinel-2 imagery, or try the experiment with your own image.">
+<meta name="description" content="Explore how reusing image sources can inflate evaluation scores. Compare synthetic data and Sentinel-2 imagery, or audit your own dataset split locally.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Pixel Alibi — Explore data leakage in image splits">
-<meta property="og:description" content="Explore how reusing image sources can inflate evaluation scores. Compare synthetic data and Sentinel-2 imagery, or try the experiment with your own image.">
+<meta property="og:description" content="Explore how reusing image sources can inflate evaluation scores. Compare synthetic data and Sentinel-2 imagery, or audit your own dataset split locally.">
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="Pixel Alibi — Explore data leakage in image splits">
-<meta name="twitter:description" content="Explore how reusing image sources can inflate evaluation scores. Compare synthetic data and Sentinel-2 imagery, or try the experiment with your own image.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23191919'/%3E%3Crect x='5' y='8' width='14' height='16' fill='none' stroke='%232457c5' stroke-width='3'/%3E%3Crect x='13' y='8' width='14' height='16' fill='none' stroke='%23c44432' stroke-width='3'/%3E%3C/svg%3E">
+<meta name="twitter:description" content="Explore how reusing image sources can inflate evaluation scores. Compare synthetic data and Sentinel-2 imagery, or audit your own dataset split locally.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23191919'/%3E%3Crect x='5' y='8' width='14' height='16' fill='none' stroke='%232457c5' stroke-width='3'/%3E%3Crect x='13' y='8' width='14' height='16' fill='none' stroke='%23b83e32' stroke-width='3'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header class="topbar">
   <div class="topbar-inner">
-    <a href="#" class="brand" aria-label="Pixel Alibi home">
+    <button type="button" class="brand" id="brandHomeLink" aria-label="Pixel Alibi home">
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
           <rect x="2" y="4" width="10" height="12" stroke="#2457c5" stroke-width="2"/>
-          <rect x="8" y="4" width="10" height="12" stroke="#c44432" stroke-width="2"/>
+          <rect x="8" y="4" width="10" height="12" stroke="#b83e32" stroke-width="2"/>
         </svg>
       </span>
-      Pixel Alibi
-    </a>
-    <nav class="topbar-nav" aria-label="Primary">
-      <span class="topbar-tag">Code Olympics 2026</span>
-      <a href="#methodSection" id="methodNavLink">Methodology</a>
-      <a href="https://github.com/osmansahan/pixel-alibi" target="_blank" rel="noopener noreferrer">GitHub</a>
+      <span>Pixel Alibi</span>
+    </button>
+    <nav class="topbar-nav" id="workspaceTabs" aria-label="Primary sections">
+      <button type="button" data-stage="experiment" aria-pressed="true">Experiment</button>
+      <button type="button" data-stage="evidence" aria-pressed="false">Evidence</button>
+      <button type="button" data-stage="audit" aria-pressed="false">Audit</button>
+      <button type="button" data-stage="methodology" aria-pressed="false">Methodology</button>
     </nav>
+    <a href="https://github.com/osmansahan/pixel-alibi" class="topbar-ext" target="_blank" rel="noopener noreferrer">GitHub &#8599;</a>
   </div>
 </header>
 
 <main>
-  <section class="hero">
-    <p class="eyebrow">Interactive Data Leakage Laboratory</p>
-    <h1 id="heroTitle">
-      <span id="heroScoreLine">100% accuracy.</span> Completely random labels.<br>
-      <span class="hero-question" id="heroQuestion">Can you find the leak?</span>
-    </h1>
-    <p class="lede">Every source image gets a fair coin-flip label and a 64-bin colour histogram classifier. Drop an unrelated training row and accuracy holds; drop the same source image and the score collapses to chance.</p>
-
-    <div class="hero-actions">
-      <button type="button" class="btn btn-primary" id="guidedTourBtn">Start guided tour</button>
-      <button type="button" class="btn" id="investigateBtn">Inspect crops &rarr;</button>
+  <!-- ==================== 1. EXPERIMENT ==================== -->
+  <section class="workspace-section" id="experimentSection" data-workspace="experiment" aria-labelledby="heroTitle">
+    <div class="hero">
+      <h1 id="heroTitle">
+        <span id="heroScoreLine">100% accuracy.</span><br>
+        Completely random labels.
+      </h1>
+      <p class="hero-question" id="heroQuestion">How can a classifier predict a coin flip?</p>
     </div>
 
-    <div class="stat-row">
-      <div class="stat stat-main">
-        <span class="stat-label">Accuracy</span>
-        <span class="stat-value" id="statAccuracy">—</span>
-        <span class="stat-detail" id="statCorrect">—</span>
+    <div class="exp-toolbar" aria-label="Experiment controls">
+      <div class="exp-selects">
+        <label class="sr-only" for="expDatasetSelect">Dataset</label>
+        <select id="expDatasetSelect" class="clean-select">
+          <option value="synthetic">Synthetic images</option>
+          <option value="satellite">Sentinel-2 (192 real patches)</option>
+          <option value="custom">Your own image</option>
+        </select>
+        <label class="sr-only" for="expOverlapSelect">Overlap condition</label>
+        <select id="expOverlapSelect" class="clean-select">
+          <option value="overlap80">80% overlap</option>
+          <option value="overlap60">60% overlap</option>
+          <option value="overlap40">40% overlap</option>
+          <option value="overlap20">20% overlap</option>
+          <option value="overlap0">0% overlap</option>
+          <option value="unseen">Unseen sources</option>
+        </select>
       </div>
-      <div class="stat">
-        <span class="stat-label">Same-source matches</span>
-        <span class="stat-value" id="statSameSource">—</span>
-        <span class="stat-detail"><span id="statExpectedDetail">Expected (0.5 + 0.5q):</span> <strong id="statExpected">—</strong></span>
-      </div>
-      <div class="stat stat-audit">
-        <span class="stat-label">After exclusion</span>
-        <span class="stat-value" id="statExcluded">—</span>
-        <span class="stat-detail" id="statExcludedDetail">—</span>
-      </div>
-      <div class="stat">
-        <span class="stat-label">State</span>
-        <span class="stat-value stat-value-small" id="statState">Clean baseline</span>
-        <span class="stat-detail" id="statMeta">—</span>
-        <span class="stat-notice" id="statNotice" role="status" aria-live="polite" hidden></span>
+      <div class="flow-mode-toggle" role="group" aria-label="Visualization view">
+        <button type="button" id="flowModeOverviewBtn" aria-pressed="true">All 64</button>
+        <button type="button" id="flowModeFocusBtn" aria-pressed="false">Single prediction</button>
       </div>
     </div>
 
-    <div class="findings-strip" role="group" aria-label="Three headline findings">
-      <button type="button" class="finding-card" id="findingRandomBtn">
-        <span class="finding-kicker">01 &middot; Synthetic &middot; 80% overlap</span>
-        <strong>100% accuracy on coin-flip labels.</strong>
-        <span class="finding-cta">Watch connections reroute &rarr;</span>
-      </button>
-      <button type="button" class="finding-card finding-card-sat" id="findingZeroBtn">
-        <span class="finding-kicker">02 &middot; Sentinel-2 &middot; 0% overlap</span>
-        <strong>Zero shared pixels. Still leaking.</strong>
-        <span class="finding-cta">Open 0%-overlap proof &rarr;</span>
-      </button>
-      <button type="button" class="finding-card finding-card-rev" id="findingReversalBtn">
-        <span class="finding-kicker">03 &middot; EuroSAT 10-class &middot; 4 models</span>
-        <strong>The #1 model drops to last on unseen images.</strong>
-        <span class="finding-cta">See leaderboard reversal &rarr;</span>
-      </button>
-    </div>
-  </section>
-
-  <section class="lab-controls-bar" aria-label="Experiment dataset and workspace controls">
-    <div class="controls-bar-row">
-      <div class="workspace-tabs" id="workspaceTabs" role="group" aria-label="Lab workflow stages">
-        <button type="button" data-stage="explore" aria-pressed="true">Experiment</button>
-        <button type="button" data-stage="investigate" aria-pressed="false">Inspect</button>
-        <button type="button" data-stage="repair" aria-pressed="false">Audit &amp; Verify</button>
-        <button type="button" data-stage="all" aria-pressed="false">All</button>
-      </div>
-      <div class="controls-bar-right">
-        <div class="mode-tabs" id="labModeTabs" role="group" aria-label="Experiment dataset mode">
-          <button type="button" data-mode="synthetic" aria-pressed="true">Synthetic</button>
-          <button type="button" data-mode="satellite" aria-pressed="false">Sentinel-2</button>
-          <button type="button" data-mode="custom" aria-pressed="false">Your Image</button>
-        </div>
-        <button type="button" class="btn btn-small btn-ghost" id="resetAllBtn">Reset</button>
-      </div>
-    </div>
-    <div class="controls-meta-row">
-      <p class="control-note" id="labModeBanner">Deterministic synthetic imagery (192 × 20×10 sources, pure coin-flip labels). Supports V1/V2/V3 replayable evidence and 100-seed reproduction.</p>
-      <details class="presets-disclosure">
-        <summary>Scenarios</summary>
-        <div class="preset-row" id="presetRow" role="group" aria-label="Guided scenarios"></div>
-      </details>
-    </div>
     <div class="custom-upload-box" id="customImageDropZone" hidden>
-      <p class="control-note"><strong>Your Own Image (100% local, never uploaded):</strong> drop or pick any PNG, JPG or WebP (&ge; 80&times;40 px). <strong>Caveat:</strong> slicing one photograph into 192 regional strips does <em>not</em> create 192 independent sources &mdash; regions share lighting and palette. For independent scenes, use <em>Sentinel-2</em>.</p>
+      <p class="control-note"><strong>Your own image (100% local, never uploaded):</strong> drop or choose any PNG, JPEG or WebP (&ge; 80&times;40 px). Slicing one photo into 192 regional strips shares scene lighting; for independent scenes, select <em>Sentinel-2</em>.</p>
       <div class="btn-row">
         <button type="button" class="btn btn-primary btn-small" id="customImageBtn">Choose image file</button>
         <span id="customImageStatus" class="control-note" aria-live="polite">No image loaded yet.</span>
         <input type="file" id="customImageInput" accept="image/png,image/jpeg,image/webp" hidden>
       </div>
     </div>
+
+    <div class="stage-frame" id="flowCard">
+      <div id="flowOverviewWrap">
+        <div class="stage-frame-head">
+          <span class="stage-caption" id="flowStageHint">Click any test dot on the right to focus, or remove leakage below.</span>
+          <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="flow">Expand</button>
+        </div>
+        <canvas id="flowCanvas" width="960" height="320" tabindex="0" class="chart-canvas flow-canvas" role="img" aria-label="Interactive bipartite diagram linking 128 training rows to 64 locked test tiles. Use arrow keys to step through tiles and Enter to inspect."></canvas>
+      </div>
+
+      <div id="flowFocusWrap" hidden>
+        <div class="focus-stage" id="focusSwipeArea">
+          <div class="focus-col">
+            <span class="focus-role focus-role-train" id="focusTrainRole">TRAIN</span>
+            <canvas id="focusTrainCanvas" width="10" height="10" class="focus-crop focus-crop-train" role="img" aria-label="Nearest training crop"></canvas>
+            <strong class="focus-title" id="focusTrainTitle">—</strong>
+            <span class="focus-meta" id="focusTrainMeta">—</span>
+          </div>
+          <div class="focus-bridge" aria-hidden="true">
+            <span class="focus-arrow" id="focusBridgeArrow">&rarr;</span>
+            <span class="focus-overlap-pill" id="focusOverlapPill">—</span>
+          </div>
+          <div class="focus-col">
+            <span class="focus-role focus-role-test" id="focusTestRole">TEST</span>
+            <canvas id="focusTestCanvas" width="10" height="10" class="focus-crop focus-crop-test" role="img" aria-label="Selected test crop"></canvas>
+            <strong class="focus-title" id="focusTestTitle">—</strong>
+            <span class="focus-meta" id="focusTestMeta">—</span>
+          </div>
+          <div class="focus-orig-col" id="focusOrigWrap" hidden>
+            <span class="focus-role">ORIGINAL 64&times;64</span>
+            <canvas id="focusOrigCanvas" width="180" height="180" class="orig-patch-canvas" role="img" aria-label="Original 64 by 64 Sentinel-2 patch showing the centered 64 by 32 model strip and crop windows"></canvas>
+            <span class="focus-meta" id="focusOrigMeta">EuroSAT patch</span>
+          </div>
+        </div>
+        <div class="focus-nav">
+          <button type="button" class="btn focus-arrow-btn" id="focusPrevBtn" aria-label="Previous prediction">&lsaquo;</button>
+          <span class="focus-counter" id="focusCounter" aria-live="polite">1 / 64</span>
+          <button type="button" class="btn focus-arrow-btn" id="focusNextBtn" aria-label="Next prediction">&rsaquo;</button>
+          <button type="button" class="btn btn-small btn-ghost focus-inspect-link" id="focusInspectBtn">Inspect details &rarr;</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="exp-action-bar">
+      <div class="exp-metrics">
+        <div class="exp-metric">
+          <span class="exp-metric-label">Accuracy</span>
+          <div class="exp-metric-row">
+            <strong class="exp-metric-value exp-metric-blue" id="statAccuracy">—</strong>
+            <span class="exp-metric-delta" id="flowBeforeAfter" hidden></span>
+          </div>
+          <span class="exp-metric-sub" id="statCorrect">—</span>
+        </div>
+        <div class="exp-metric">
+          <span class="exp-metric-label">Same-source matches</span>
+          <strong class="exp-metric-value" id="statSameSource">—</strong>
+          <span class="exp-metric-sub" id="statExcludedDetail">—</span>
+        </div>
+      </div>
+      <div class="exp-cta-wrap">
+        <button type="button" class="btn btn-primary btn-cta" id="toggleLeakageFlowBtn" aria-pressed="false">Remove leakage</button>
+      </div>
+    </div>
+
+    <p class="stat-notice" id="statNotice" role="status" aria-live="polite" hidden></p>
+
+    <div class="exp-outcome" id="flowOutcomeBox" aria-live="polite" hidden>
+      <p id="flowTakeaway"></p>
+      <div class="exp-outcome-links">
+        <button type="button" class="text-link" id="outcomeWhyBtn">Why does this happen?</button>
+        <button type="button" class="text-link" id="outcomeEvidenceBtn">See the statistical evidence &rarr;</button>
+      </div>
+    </div>
+
+    <p class="sr-only" id="flowScoreReadout" aria-live="polite"></p>
+    <p class="sr-only" id="statExcluded"></p>
+    <p class="sr-only" id="statExpected"></p>
+    <p class="sr-only" id="statExpectedDetail"></p>
+    <p class="sr-only" id="statState"></p>
+    <p class="sr-only" id="statMeta"></p>
+
+    <div class="exp-footer-links">
+      <button type="button" class="text-link" id="investigateBtn">Inspect a prediction &rarr;</button>
+      <button type="button" class="text-link" id="howItWorksLink">How it works &darr;</button>
+    </div>
   </section>
 
-  <div class="tour-bar" id="guidedTourBar" role="region" aria-label="Guided tour controls" aria-live="polite" hidden>
-    <div class="tour-bar-copy">
-      <div class="tour-progress-track" aria-hidden="true">
-        <div class="tour-progress-fill" id="tourProgressFill"></div>
-      </div>
-      <strong id="tourStepTitle"></strong>
-      <span id="tourStepText" class="tour-copy-full"></span>
-      <span id="tourStepShort" class="tour-copy-short"></span>
-    </div>
-    <div class="btn-row">
-      <button type="button" class="btn btn-small" id="tourPrevBtn">Previous</button>
-      <button type="button" class="btn btn-small btn-primary" id="tourNextBtn">Next &rarr;</button>
-      <button type="button" class="btn btn-small btn-ghost" id="tourCloseBtn">Close (Esc)</button>
-    </div>
-  </div>
+  <!-- ==================== 2. EVIDENCE ==================== -->
+  <section class="workspace-section" id="evidenceSection" data-workspace="evidence" aria-labelledby="evidencePageHeading" hidden>
+    <header class="section-head">
+      <p class="eyebrow">Evidence</p>
+      <h1 class="section-title" id="evidencePageHeading">What did we find?</h1>
+      <p class="section-lede">Four empirical checks — each recomputable live in your browser using zero external dependencies.</p>
+    </header>
 
-  <section class="panel real-vs-synth-card" id="realVsSynthCard" aria-labelledby="realVsSynthHeading" hidden>
-    <div class="panel-head">
-      <div>
-        <h2 id="realVsSynthHeading">Synthetic vs Real Sentinel-2 (1,000 coin-flip rounds)</h2>
-        <p class="panel-sub">Computed live on 192 Copernicus Sentinel-2 EuroSAT patches (20&times;10 model inputs, MIT License). Even at <strong>0% pixel overlap</strong>, adjacent satellite crops remain correlated enough to leak above 50% &mdash; collapsing to chance only after same-source exclusion.</p>
-      </div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-satellite btn-small" id="inspectRealZeroBtn">Inspect leaking 0%-overlap tile &rarr;</button>
-        <button type="button" class="btn btn-small btn-ghost" id="realZeroOnlyBtn">Switch to 0% overlap</button>
-      </div>
-    </div>
-    <div class="round-compare-grid" id="realRoundCompare" aria-live="polite"></div>
-    <div class="table-wrap" id="realVsSynthTableWrap"></div>
-  </section>
+    <!-- Study 01: Random labels -->
+    <details class="study-card" id="studyRandomLabels" data-study="random-labels" open>
+      <summary class="study-summary">
+        <span class="study-num">01</span>
+        <span class="study-q">Can a model predict random labels?</span>
+        <span class="study-toggle" aria-hidden="true"></span>
+      </summary>
+      <div class="study-body">
+        <h2 class="study-headline">A perfect score from random labels.</h2>
+        <p class="study-sub">Across 100 synthetic seeds (6,400 test predictions per condition at 80% overlap), removing an unrelated placebo row leaves accuracy at 100%. Removing the matching source drops it to chance.</p>
+        <div id="svgStudy1" class="svg-wrap"></div>
+        <p class="chart-caption">100 seeds &middot; 6,400 test predictions per condition &middot; label round 1.</p>
 
-  <!-- ===== STAGE 1: EXPERIMENT (EXPLORE) ===== -->
-  <section class="panel flow-card" id="flowCard" data-workspace="explore" aria-labelledby="flowHeading">
-    <div class="panel-head">
-      <div>
-        <h2 id="flowHeading">Leakage Flow: 64 test predictions copying their own source</h2>
-        <p class="panel-sub">Red curves link test tiles to crops from their own source image. Click <strong>Remove Leakage</strong> to reroute them to the nearest different source, or hover and click any test node on the right to inspect its crops.</p>
-      </div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-primary" id="toggleLeakageFlowBtn" aria-pressed="false">Remove Leakage</button>
-        <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="flow">Expand</button>
-      </div>
-    </div>
-    <p class="audit-summary" id="flowScoreReadout" aria-live="polite"></p>
-    <canvas id="flowCanvas" width="992" height="300" tabindex="0" class="chart-canvas flow-canvas" role="img" aria-label="Interactive bipartite diagram linking 128 training rows to 64 locked test tiles. Use arrow keys to step through tiles and Enter to inspect."></canvas>
-  </section>
+        <details class="nested-disclosure" id="nestedTheory">
+          <summary>Mathematical convergence (1,000 live coin-flip rounds)</summary>
+          <div class="nested-body">
+            <p class="panel-sub">When neighbour selection is label-blind and labels are balanced coin flips, expected accuracy is strictly <code>0.5 + 0.5 &middot; q</code>, where <code>q</code> is the same-source neighbour fraction.</p>
+            <div class="split-metrics" id="theoryMetrics" aria-live="polite"></div>
+            <p class="control-note" id="theoryScopeNote"></p>
+            <div class="panel-head-inline">
+              <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="convergence">Expand chart</button>
+            </div>
+            <canvas id="convergenceCanvas" width="920" height="240" class="chart-canvas" role="img" aria-label="Convergence of 1,000 coin-flip label rounds toward exact closed-form theory"></canvas>
+          </div>
+        </details>
 
-  <section class="panel theory-card" id="theoryCard" data-workspace="explore" aria-labelledby="theoryHeading">
-    <div class="panel-head">
-      <div>
-        <h2 id="theoryHeading">Theory vs measurement: closed-form convergence</h2>
-        <p class="panel-sub">With balanced coin-flip labels and label-blind neighbours, expected accuracy is strictly <code>0.5 + 0.5 &middot; q</code> where <code>q</code> is the same-source neighbour fraction &mdash; falling to <code>50.00%</code> once same-source rows are excluded.</p>
-      </div>
-      <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="convergence">Expand</button>
-    </div>
-    <div class="split-metrics" id="theoryMetrics" aria-live="polite"></div>
-    <p class="control-note" id="theoryScopeNote"></p>
-    <canvas id="convergenceCanvas" width="992" height="240" class="chart-canvas" role="img" aria-label="Convergence of 1,000 coin-flip label rounds toward exact closed-form theory"></canvas>
-  </section>
+        <details class="nested-disclosure" id="nestedRepro">
+          <summary>Reproduce all 100 seeds live in your browser (38,400 predictions)</summary>
+          <div class="nested-body" id="reproPanel">
+            <p class="panel-sub">100 seeds &middot; 6 conditions &middot; baseline, placebo exclusion and same-source exclusion computed in a Web Worker.</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-small" id="runBatchBtn">Run 100 experiments</button>
+              <button type="button" class="btn btn-small btn-ghost" id="cancelBatchBtn" disabled>Cancel</button>
+              <button type="button" class="btn btn-small btn-ghost" id="exportCsvBtn" disabled>Export CSV</button>
+              <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="audit">Expand chart</button>
+            </div>
+            <div id="batchProgressWrap" class="batch-progress">
+              <progress id="batchProgress" max="100" value="0"></progress>
+              <span id="batchStatus" aria-live="polite">Idle — click &ldquo;Run 100 experiments&rdquo; to recompute all 38,400 predictions live.</span>
+            </div>
+            <p class="error" id="batchError" role="alert" hidden></p>
+            <canvas id="auditChartCanvas" width="920" height="270" class="chart-canvas" role="img" aria-label="100-seed counterfactual leakage audit chart comparing baseline, placebo and same-source exclusion"></canvas>
+            <div id="batchTableWrap" class="table-wrap" hidden></div>
+          </div>
+        </details>
 
-  <section class="panel multimodel-card" id="multiModelCard" data-workspace="explore" aria-labelledby="multiModelHeading">
-    <div class="panel-head">
-      <div>
-        <h2 id="multiModelHeading">Multi-Model Suite &amp; EuroSAT 10-Class Reversal</h2>
-        <p class="panel-sub">Compare <strong>1-NN</strong>, <strong>5-NN</strong>, <strong>Logistic Regression</strong>, <strong>Decision Tree</strong> and <strong>Random Guess</strong> on coin-flip labels and on authentic 10-class Copernicus Sentinel-2 land-cover labels (3-fold source-rotated, 192 locked predictions per condition).</p>
+        <details class="nested-disclosure">
+          <summary>Precomputed 100-seed reference tables</summary>
+          <div class="nested-body">
+            <p class="control-note">Precomputed with <code>node scripts/run100.mjs</code> and <code>node scripts/run-audit100.mjs</code> using seeds 1&ndash;100 (label round 1).</p>
+            <div class="table-wrap">
+              <table class="live-table">
+                <thead><tr><th>Condition</th><th>Correct / 6,400</th><th>Accuracy</th><th>Same-source / 6,400</th><th>Per-seed range (/64)</th></tr></thead>
+                <tbody>
+                  <tr><td>80% overlap</td><td>6,400</td><td>100%</td><td>6,400</td><td>64&ndash;64</td></tr>
+                  <tr><td>60% overlap</td><td>6,375</td><td>99.61%</td><td>6,345</td><td>62&ndash;64</td></tr>
+                  <tr><td>40% overlap</td><td>5,176</td><td>80.88%</td><td>4,000</td><td>41&ndash;60</td></tr>
+                  <tr><td>20% overlap</td><td>3,538</td><td>55.28%</td><td>743</td><td>26&ndash;45</td></tr>
+                  <tr><td>Same source, 0% overlap</td><td>3,216</td><td>50.25%</td><td>49</td><td>21&ndash;42</td></tr>
+                  <tr><td>Unseen source images</td><td>3,158</td><td>49.34%</td><td>0</td><td>21&ndash;41</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="table-wrap">
+              <table class="live-table">
+                <thead><tr><th>Condition</th><th>Baseline / 6,400</th><th>Excluded / 6,400</th><th>Placebo / 6,400</th><th>Changed</th><th>Drop (pp)</th></tr></thead>
+                <tbody>
+                  <tr><td>80% overlap</td><td>6,400 (100%)</td><td>3,236 (50.56%)</td><td>6,400 (100%)</td><td>3,164</td><td>49.44</td></tr>
+                  <tr><td>60% overlap</td><td>6,375 (99.61%)</td><td>3,218 (50.28%)</td><td>6,375 (99.61%)</td><td>3,157</td><td>49.33</td></tr>
+                  <tr><td>40% overlap</td><td>5,176 (80.88%)</td><td>3,160 (49.38%)</td><td>5,181 (80.95%)</td><td>2,016</td><td>31.50</td></tr>
+                  <tr><td>20% overlap</td><td>3,538 (55.28%)</td><td>3,155 (49.3%)</td><td>3,546 (55.41%)</td><td>383</td><td>5.98</td></tr>
+                  <tr><td>Same source, 0% overlap</td><td>3,216 (50.25%)</td><td>3,187 (49.8%)</td><td>3,213 (50.2%)</td><td>29</td><td>0.45</td></tr>
+                  <tr><td>Unseen source images</td><td>3,158 (49.34%)</td><td>3,158 (49.34%)</td><td>3,155 (49.3%)</td><td>0</td><td>0.00</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </details>
       </div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-primary" id="runRealClassBtn">Run EuroSAT 10-class</button>
-        <button type="button" class="btn" id="runMultiModelBtn">Compare 5 models</button>
-      </div>
-    </div>
-    <div id="realClassCardBody" hidden>
-      <div class="reversal-highlights" id="realClassHighlights" aria-live="polite"></div>
-      <p class="audit-summary reversal-callout" id="realClassSummary" aria-live="polite"></p>
-      <div class="table-wrap" id="realClassTableWrap"></div>
-      <details class="reference" id="realClassPerClassDetails">
-        <summary>Inspect 10-class land-cover breakdown (1-NN &amp; 5-NN, 80% vs Unseen)</summary>
-        <div class="table-wrap" id="realClassPerClassWrap"></div>
-      </details>
-    </div>
-    <p class="control-note" id="multiModelSummary" aria-live="polite"></p>
-    <div class="table-wrap" id="multiModelTableWrap"></div>
-  </section>
+    </details>
 
-  <section class="panel stress-card" id="stressCard" data-workspace="explore" aria-labelledby="stressHeading">
-    <div class="panel-head">
-      <div>
-        <h2 id="stressHeading">Leakage Stress Test: two independent axes</h2>
-        <p class="panel-sub">Vary <strong>leaked source fraction</strong> (0%&ndash;100%, strictly nested) independently from <strong>pixel overlap</strong> (0%&ndash;80%), add training-only label noise, and switch classifiers.</p>
-      </div>
-      <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="stress">Expand</button>
-    </div>
-    <div class="stress-controls">
-      <label class="stress-field">
-        <span>Dataset &amp; labels</span>
-        <select id="stressDatasetSelect">
-          <option value="satellite">Sentinel-2 (coin-flip)</option>
-          <option value="satellite-real">Sentinel-2 (real 10-class)</option>
-          <option value="synthetic">Synthetic (coin-flip)</option>
-        </select>
-      </label>
-      <label class="stress-field">
-        <span>Model / k</span>
-        <select id="stressModelSelect">
-          <option value="knn1">1-NN</option>
-          <option value="knn3">3-NN</option>
-          <option value="knn5">5-NN</option>
-          <option value="knn7">7-NN</option>
-          <option value="logreg">Logistic Regression</option>
-          <option value="tree">Decision Tree (CART)</option>
-          <option value="random">Random Guess</option>
-        </select>
-      </label>
-      <label class="stress-field">
-        <span>Pixel overlap</span>
-        <select id="stressOverlapSelect">
-          <option value="80">80% overlap</option>
-          <option value="60">60% overlap</option>
-          <option value="40">40% overlap</option>
-          <option value="20">20% overlap</option>
-          <option value="0">0% overlap</option>
-        </select>
-      </label>
-      <label class="stress-field">
-        <span>Leaked sources: <strong id="stressLeakVal">100%</strong></span>
-        <input id="stressLeakSlider" type="range" min="0" max="100" step="5" value="100">
-      </label>
-      <label class="stress-field">
-        <span>Train noise: <strong id="stressNoiseVal">0%</strong></span>
-        <input id="stressNoiseSlider" type="range" min="0" max="40" step="5" value="0">
-      </label>
-    </div>
-    <div class="btn-row stress-chips" id="stressQuickChips" role="group" aria-label="Quick leak fraction presets">
-      <button type="button" class="btn btn-small" data-leak-pct="0">0%</button>
-      <button type="button" class="btn btn-small" data-leak-pct="5">5%</button>
-      <button type="button" class="btn btn-small" data-leak-pct="10">10%</button>
-      <button type="button" class="btn btn-small" data-leak-pct="25">25%</button>
-      <button type="button" class="btn btn-small" data-leak-pct="50">50%</button>
-      <button type="button" class="btn btn-small" data-leak-pct="100">100%</button>
-    </div>
-    <div class="split-metrics" id="stressMetrics" aria-live="polite"></div>
-    <canvas id="stressCanvas" width="992" height="260" class="chart-canvas" role="img" aria-label="Leakage Stress Test curves plotting accuracy versus leaked source fraction across overlap levels"></canvas>
-  </section>
-
-  <!-- ===== STAGE 2: INSPECT (INVESTIGATE) ===== -->
-  <section class="panel challenge-card" id="challengeCard" data-workspace="investigate" aria-labelledby="challengeHeading">
-    <div class="panel-head">
-      <div>
-        <h2 id="challengeHeading">Can you catch the leak? Approve one model for deployment</h2>
-        <p class="panel-sub">Three anonymous models share the same 64 locked test tiles, 128 training rows and 1-NN classifier. Only the split differs.</p>
-      </div>
-    </div>
-    <div class="challenge-grid challenge-grid-3">
-      <div class="challenge-model">
-        <span class="challenge-tag">Model A</span>
-        <strong class="challenge-acc" id="challengeAccA">—</strong>
-        <span class="challenge-meta">128 train / 64 test &middot; 1-NN</span>
-      </div>
-      <div class="challenge-model">
-        <span class="challenge-tag">Model B</span>
-        <strong class="challenge-acc" id="challengeAccB">—</strong>
-        <span class="challenge-meta">128 train / 64 test &middot; 1-NN</span>
-      </div>
-      <div class="challenge-model">
-        <span class="challenge-tag">Model C</span>
-        <strong class="challenge-acc" id="challengeAccC">—</strong>
-        <span class="challenge-meta">128 train / 64 test &middot; 1-NN</span>
-      </div>
-    </div>
-    <div class="btn-row">
-      <button type="button" class="btn" id="trustModelABtn">Trust Model A</button>
-      <button type="button" class="btn" id="trustModelBBtn">Trust Model B</button>
-      <button type="button" class="btn" id="trustModelCBtn">Trust Model C</button>
-      <button type="button" class="btn btn-ghost" id="trustNeitherBtn">Neither &mdash; inspect the data</button>
-    </div>
-    <div id="challengeReveal" class="challenge-reveal" aria-live="polite" hidden>
-      <p id="challengeRevealText"></p>
-      <div class="btn-row">
-        <button type="button" class="btn btn-small" id="inspectModelABtn">Inspect Model A (80%)</button>
-        <button type="button" class="btn btn-small" id="inspectModelBBtn">Inspect Model B (40%)</button>
-        <button type="button" class="btn btn-small" id="inspectModelCBtn">Inspect Model C (Unseen)</button>
-        <button type="button" class="btn btn-small btn-ghost" id="resetChallengeBtn">Reset</button>
-      </div>
-      <h3 class="mini-heading">Investigative checklist (updates automatically as you audit)</h3>
-      <div class="detective-steps" id="detectiveChecklist"></div>
-      <div id="detectiveFinalRow" hidden>
-        <p class="control-note"><strong>Re-evaluate your decision:</strong> after investigating, which model has a valid evaluation?</p>
+    <!-- Study 02: Zero pixel overlap -->
+    <details class="study-card" id="studyZeroOverlap" data-study="zero-overlap">
+      <summary class="study-summary">
+        <span class="study-num">02</span>
+        <span class="study-q">Does leakage survive zero pixel overlap?</span>
+        <span class="study-toggle" aria-hidden="true"></span>
+      </summary>
+      <div class="study-body">
+        <h2 class="study-headline">Zero shared pixels. Still leaking.</h2>
+        <p class="study-sub">On 192 real Copernicus Sentinel-2 patches (EuroSAT, MIT License), <strong>14 of 64</strong> test crops still find their nearest neighbour in the same source patch even when the two crops share zero pixels.</p>
+        <div id="svgStudy2" class="svg-wrap"></div>
+        <div class="table-wrap">
+          <table class="live-table compact-summary-table">
+            <thead><tr><th>Dataset (0% overlap)</th><th>Baseline mean</th><th>After exclusion</th></tr></thead>
+            <tbody>
+              <tr><td>Synthetic (seed 1)</td><td>50.25%</td><td>49.80%</td></tr>
+              <tr><td>Sentinel-2 (1,000 rounds)</td><td>60.95%</td><td>50.03%</td></tr>
+            </tbody>
+          </table>
+        </div>
         <div class="btn-row">
-          <button type="button" class="btn btn-small" id="finalModelABtn">Model A</button>
-          <button type="button" class="btn btn-small" id="finalModelBBtn">Model B</button>
-          <button type="button" class="btn btn-small" id="finalModelCBtn">Model C</button>
-          <button type="button" class="btn btn-small btn-ghost" id="finalNeitherBtn">Neither</button>
+          <button type="button" class="btn btn-primary btn-small" id="inspectRealZeroBtn">Inspect leaking 0%-overlap tile &rarr;</button>
+          <button type="button" class="btn btn-small btn-ghost" id="realZeroOnlyBtn">Open in Experiment</button>
         </div>
-        <p class="audit-summary" id="detectiveVerdict" aria-live="polite" hidden></p>
+
+        <details class="nested-disclosure" id="nestedZeroTheory">
+          <summary>Show theory &amp; live 6-condition comparison</summary>
+          <div class="nested-body" id="realVsSynthCard">
+            <pre class="formula-block">Expected accuracy = 0.5 + 0.5 &times; (14 / 64)
+                  = 60.9375%
+Measured accuracy = 60.95%  (1,000 coin-flip rounds)</pre>
+            <div class="round-compare-grid" id="realRoundCompare" aria-live="polite"></div>
+            <div class="table-wrap" id="realVsSynthTableWrap"></div>
+          </div>
+        </details>
       </div>
-    </div>
+    </details>
+
+    <!-- Study 03: Leaderboard reversal -->
+    <details class="study-card" id="studyLeaderboard" data-study="leaderboard">
+      <summary class="study-summary">
+        <span class="study-num">03</span>
+        <span class="study-q">Can leakage change which model wins?</span>
+        <span class="study-toggle" aria-hidden="true"></span>
+      </summary>
+      <div class="study-body">
+        <h2 class="study-headline">The winning model changes when the split changes.</h2>
+        <p class="study-sub">3-fold source-rotated evaluation across 192 authentic 10-class EuroSAT Sentinel-2 patches (192 locked test predictions per condition). 1-NN wins under 80% overlap, then falls to last among the four learned classifiers on unseen sources.</p>
+        <div id="svgStudy3" class="svg-wrap"></div>
+        <div id="realClassCardBody" hidden>
+          <div class="reversal-highlights" id="realClassHighlights" aria-live="polite"></div>
+          <p class="audit-summary reversal-callout" id="realClassSummary" aria-live="polite"></p>
+        </div>
+
+        <details class="nested-disclosure" id="nestedLeaderboardTables">
+          <summary>Full 6-condition table, 10-class breakdown &amp; coin-flip suite</summary>
+          <div class="nested-body">
+            <div class="table-wrap" id="realClassTableWrap"></div>
+            <details class="nested-disclosure" id="realClassPerClassDetails">
+              <summary>10-class land-cover breakdown (1-NN &amp; 5-NN)</summary>
+              <div class="nested-body">
+                <div class="table-wrap" id="realClassPerClassWrap"></div>
+              </div>
+            </details>
+            <div class="btn-row">
+              <button type="button" class="btn btn-small" id="runRealClassBtn">Recompute EuroSAT 10-class</button>
+              <button type="button" class="btn btn-small" id="runMultiModelBtn">Compare 5 models on active split</button>
+            </div>
+            <p class="control-note" id="multiModelSummary" aria-live="polite"></p>
+            <div class="table-wrap" id="multiModelTableWrap"></div>
+          </div>
+        </details>
+      </div>
+    </details>
+
+    <!-- Study 04: Sensitivity checks -->
+    <details class="study-card" id="studySensitivity" data-study="sensitivity">
+      <summary class="study-summary">
+        <span class="study-num">04</span>
+        <span class="study-q">How sensitive is the result?</span>
+        <span class="study-toggle" aria-hidden="true"></span>
+      </summary>
+      <div class="study-body">
+        <p class="study-sub">Open any diagnostic below to test partial leakage, label noise, classifier choice, bootstrap uncertainty and label randomization.</p>
+
+        <details class="nested-disclosure" id="nestedStress">
+          <summary>Leakage Stress Test (leaked fraction &times; overlap &times; noise)</summary>
+          <div class="nested-body" id="stressCard">
+            <div class="stress-controls">
+              <label class="stress-field">
+                <span>Dataset &amp; labels</span>
+                <select id="stressDatasetSelect">
+                  <option value="satellite">Sentinel-2 (coin-flip)</option>
+                  <option value="satellite-real">Sentinel-2 (real 10-class)</option>
+                  <option value="synthetic">Synthetic (coin-flip)</option>
+                </select>
+              </label>
+              <label class="stress-field">
+                <span>Model / k</span>
+                <select id="stressModelSelect">
+                  <option value="knn1">1-NN</option>
+                  <option value="knn3">3-NN</option>
+                  <option value="knn5">5-NN</option>
+                  <option value="knn7">7-NN</option>
+                  <option value="logreg">Logistic Regression</option>
+                  <option value="tree">Decision Tree (CART)</option>
+                  <option value="random">Random Guess</option>
+                </select>
+              </label>
+              <label class="stress-field">
+                <span>Pixel overlap</span>
+                <select id="stressOverlapSelect">
+                  <option value="80">80% overlap</option>
+                  <option value="60">60% overlap</option>
+                  <option value="40">40% overlap</option>
+                  <option value="20">20% overlap</option>
+                  <option value="0">0% overlap</option>
+                </select>
+              </label>
+              <label class="stress-field">
+                <span>Leaked sources: <strong id="stressLeakVal">100%</strong></span>
+                <input id="stressLeakSlider" type="range" min="0" max="100" step="5" value="100">
+              </label>
+              <label class="stress-field">
+                <span>Train noise: <strong id="stressNoiseVal">0%</strong></span>
+                <input id="stressNoiseSlider" type="range" min="0" max="40" step="5" value="0">
+              </label>
+            </div>
+            <div class="btn-row stress-chips" id="stressQuickChips" role="group" aria-label="Quick leak fraction presets">
+              <button type="button" class="btn btn-small" data-leak-pct="0">0%</button>
+              <button type="button" class="btn btn-small" data-leak-pct="5">5%</button>
+              <button type="button" class="btn btn-small" data-leak-pct="10">10%</button>
+              <button type="button" class="btn btn-small" data-leak-pct="25">25%</button>
+              <button type="button" class="btn btn-small" data-leak-pct="50">50%</button>
+              <button type="button" class="btn btn-small" data-leak-pct="100">100%</button>
+              <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="stress">Expand chart</button>
+            </div>
+            <div class="split-metrics" id="stressMetrics" aria-live="polite"></div>
+            <canvas id="stressCanvas" width="920" height="260" class="chart-canvas" role="img" aria-label="Leakage Stress Test curves plotting accuracy versus leaked source fraction across overlap levels"></canvas>
+          </div>
+        </details>
+
+        <details class="nested-disclosure" id="nestedBootstrap">
+          <summary>Source-level bootstrap (95% CI) &amp; disjoint cohorts</summary>
+          <div class="nested-body" id="bootstrapCard">
+            <p class="panel-sub">Resamples the 64 paired test-source outcomes with replacement to test uncertainty across image subsets rather than label draws.</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-small" id="runBootstrapBtn">Run 1,000 bootstraps</button>
+              <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="bootstrap">Expand chart</button>
+            </div>
+            <p id="bootstrapSummary" class="audit-summary" aria-live="polite">Click &ldquo;Run 1,000 bootstraps&rdquo; to compute 95% confidence intervals and disjoint cohort checks for the active condition.</p>
+            <div class="split-metrics" id="bootstrapMetrics" aria-live="polite"></div>
+            <canvas id="bootstrapCanvas" width="920" height="230" class="chart-canvas" role="img" aria-label="Bootstrap histogram of accuracy drop after same-source exclusion with 95% confidence interval"></canvas>
+            <div class="table-wrap" id="cohortTableWrap"></div>
+            <p class="control-note" id="bootstrapDistinctionNote"></p>
+          </div>
+        </details>
+
+        <details class="nested-disclosure" id="nestedRand">
+          <summary>Label randomization test (1,000 coin-flip rounds)</summary>
+          <div class="nested-body" id="randomizationPanel">
+            <p class="panel-sub">Re-draws 1,000 independent label sets on the same fixed images and neighbour graph to compare baseline against same-source exclusion.</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-small" id="runRandBtn">Run 1,000 rounds (~25 ms)</button>
+              <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="rand">Expand chart</button>
+            </div>
+            <p id="randSummary" class="audit-summary" aria-live="polite">Click &ldquo;Run 1,000 rounds&rdquo; to test the current seed and condition across 1,000 fresh coin-flip label draws.</p>
+            <canvas id="randCanvas" width="920" height="230" class="chart-canvas" role="img" aria-label="1,000-round label randomization accuracy distribution chart"></canvas>
+          </div>
+        </details>
+      </div>
+    </details>
   </section>
 
-  <section class="panel audit-panel" id="auditPanel" data-workspace="investigate" tabindex="-1" aria-labelledby="auditHeading">
-    <div class="panel-head">
-      <div>
-        <h2 id="auditHeading">Counterfactual exclusion: remove one training row per query</h2>
-        <p class="panel-sub">Compare the full 128-row baseline against dropping one unrelated placebo row and dropping the row from each tile&rsquo;s own source image.</p>
-      </div>
-    </div>
-    <p class="flip-notice" id="auditFlipNote" role="status" aria-live="polite" hidden></p>
-    <div id="auditBars" class="audit-bars"></div>
-    <p id="auditSummary" class="audit-summary" aria-live="polite"></p>
-    <div class="btn-row">
-      <button type="button" class="btn btn-primary" id="inspectAffectedBtn">Inspect affected predictions</button>
-      <button type="button" class="btn btn-ghost" id="openAttributionBtn">Highlight on attribution map</button>
-    </div>
-  </section>
+  <!-- ==================== 3. AUDIT ==================== -->
+  <section class="workspace-section" id="auditSection" data-workspace="audit" aria-labelledby="splitRepairHeading" hidden>
+    <header class="section-head">
+      <p class="eyebrow">Audit</p>
+      <h1 class="section-title" id="splitRepairHeading">Audit your dataset</h1>
+      <p class="section-lede">Check whether training and test samples share the same source images — 100% locally in your browser.</p>
+    </header>
 
-  <section class="panel controls-panel" data-workspace="investigate" aria-label="Experiment controls">
-    <div class="control-group">
-      <span class="control-label" id="conditionLabel">Training&ndash;test overlap</span>
-      <div class="segmented" id="conditionTabs" role="group" aria-labelledby="conditionLabel"></div>
-      <p class="control-note" id="conditionNote">Same test images in every condition. Only the second half of the training crops moves.</p>
-    </div>
-
-    <div class="control-group">
-      <form id="seedForm" class="seed-form" novalidate>
-        <label for="seedInput">Pixel seed</label>
-        <input id="seedInput" name="seed" type="text" inputmode="numeric" value="1" autocomplete="off" aria-describedby="seedError">
-        <button type="submit" class="btn btn-small">Apply</button>
-        <button type="button" class="btn btn-small btn-ghost" id="randomSeedBtn">Random</button>
-      </form>
-      <p class="error" id="seedError" role="alert" hidden></p>
-      <div class="control-actions">
-        <button type="button" class="btn btn-small" id="redrawBtn">Redraw all labels</button>
-        <span class="control-note" id="labelRoundNote">Label round 1. Images and neighbour choices do not change &mdash; only the answers do.</span>
-      </div>
-    </div>
-  </section>
-
-  <div class="layout" data-workspace="investigate">
-    <section class="panel" aria-labelledby="gridHeading">
-      <div class="panel-head">
-        <h2 id="gridHeading">Test predictions</h2>
-        <div class="segmented view-toggle" id="gridViewTabs" role="group" aria-label="Grid view mode">
-          <button type="button" data-view="accuracy" aria-pressed="true">Accuracy</button>
-          <button type="button" data-view="attribution" aria-pressed="false">Leakage attribution</button>
-        </div>
-      </div>
-      <p class="panel-sub">64 locked test tiles (10&times;10 model inputs). Use <span class="kbd">&#8592;</span><span class="kbd">&#8594;</span><span class="kbd">&#8593;</span><span class="kbd">&#8595;</span> after clicking the grid.</p>
-      <p class="flip-notice" id="gridAttributionNote" role="status" aria-live="polite" hidden></p>
-      <div id="testGrid" class="test-grid" role="group" aria-label="64 test tiles"></div>
-      <div class="legend" id="accuracyLegend" aria-hidden="true">
-        <span><i class="swatch swatch-test"></i>Test tile</span>
-        <span><i class="swatch swatch-train"></i>Training crop</span>
-        <span><i class="swatch swatch-shared"></i>Shared pixels</span>
-        <span><b class="ok">&#10003;</b> correct</span>
-        <span><b class="bad">&#10007;</b> wrong</span>
-      </div>
-      <div class="legend attribution-legend" id="attributionLegend" hidden></div>
-      <form id="gotoForm" class="goto-form" novalidate>
-        <label for="gotoInput">Go to tile</label>
-        <input id="gotoInput" type="text" inputmode="numeric" value="1" aria-describedby="gotoError">
-        <button type="submit" class="btn btn-small">Inspect</button>
-        <span class="error inline" id="gotoError" role="alert" hidden></span>
-      </form>
-
-      <h3 class="subsection">Same test images, six training conditions</h3>
-      <p class="panel-sub">Select a row to isolate one variable at a time. Bars always show the clean baseline; <em>Unseen source images</em> replaces paired crops with new sources.</p>
-      <div class="legend compare-legend" aria-hidden="true">
-        <span><i class="swatch swatch-bar-same"></i>Same-source neighbours</span>
-        <span><i class="swatch swatch-bar-chance"></i>Other-source guesses correct by chance</span>
-      </div>
-      <div id="compareBars" class="compare-bars"></div>
-    </section>
-
-    <aside class="panel inspector" id="inspectorPanel" aria-labelledby="inspectorHeading">
-      <div class="panel-head">
-        <div>
-          <h2 id="inspectorHeading">Inspect a prediction</h2>
-          <p class="panel-sub" id="inspectorTitle">—</p>
-        </div>
-      </div>
-
-      <div class="pair">
-        <figure>
-          <canvas id="testCanvas" width="10" height="10" role="img" aria-label="Selected test crop"></canvas>
-          <figcaption><span class="frame-chip chip-test">TEST</span> <span id="testCaption">—</span></figcaption>
-        </figure>
-        <figure>
-          <canvas id="trainCanvas" width="10" height="10" role="img" aria-label="Training crop chosen by the model"></canvas>
-          <figcaption><span class="frame-chip chip-train">TRAIN</span> <span id="trainCaption">—</span></figcaption>
-        </figure>
-      </div>
-
-      <canvas id="sourceCanvas" width="400" height="248" class="source-canvas" role="img" aria-label="Source image showing test and training windows"></canvas>
-      <p class="source-caption" id="sourceCaption">—</p>
-
-      <div class="hist-block">
-        <h3 class="mini-heading">Model input: 64-bin colour histogram</h3>
-        <canvas id="histCanvas" width="384" height="84" class="hist-canvas" role="img" aria-label="64-bin colour histogram comparison between test crop and chosen training crop"></canvas>
-        <p class="source-caption" id="histCaption">—</p>
-      </div>
-
-      <div class="tile-audit-box" id="tileAuditBox">
-        <h3 class="mini-heading">Counterfactual exclusion (clean baseline)</h3>
-        <dl class="facts compact-facts" id="tileAuditList"></dl>
-        <div class="btn-row">
-          <button type="button" class="btn btn-small" id="toggleAltCropBtn" aria-expanded="false" aria-controls="altCropPanel">Show alternative crop</button>
-        </div>
-        <div id="altCropPanel" class="alt-crop-panel" hidden>
-          <canvas id="altCanvas" width="10" height="10" role="img" aria-label="Alternative training crop selected after same-source exclusion"></canvas>
-          <p class="source-caption" id="altCropCaption">—</p>
-        </div>
-      </div>
-
-      <dl class="facts" id="factList"></dl>
-
-      <div class="flip-box" id="flipBox">
-        <h3>Flip one training label</h3>
-        <p id="flipIntro">Forecast first: see which predictions depend on any training row (1&ndash;128), then recompute from scratch to verify the forecast matches reality.</p>
-        <p class="flip-notice" id="flipClearedNote" role="status" aria-live="polite" hidden></p>
-        <div id="flipPreviewArea">
-          <div class="btn-row">
-            <button type="button" class="btn btn-primary btn-small" id="flipPreviewBtn">Forecast the flip</button>
-            <button type="button" class="btn btn-small" id="flipUnusedBtn">Forecast unused row</button>
-          </div>
-          <form id="flipRowForm" class="row-flip-form" novalidate>
-            <label for="flipRowInput">Or row (1&ndash;128)</label>
-            <input id="flipRowInput" type="text" inputmode="numeric" value="1" autocomplete="off" aria-describedby="flipRowError">
-            <button type="submit" class="btn btn-small">Forecast</button>
-          </form>
-          <p class="error" id="flipRowError" role="alert" hidden></p>
-        </div>
-        <div id="flipForecast" aria-live="polite" hidden>
-          <p id="flipForecastText"></p>
-          <div class="btn-row">
-            <button type="button" class="btn btn-primary btn-small" id="flipApplyBtn">Apply flip</button>
-            <button type="button" class="btn btn-small btn-ghost" id="flipCancelBtn">Cancel</button>
-          </div>
-        </div>
-        <div id="flipResult" aria-live="polite" hidden>
-          <p id="flipResultText"></p>
-          <div class="btn-row">
-            <button type="button" class="btn btn-small" id="undoFlipBtn">Undo flip</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="why-box">
-        <h3>Why does the score collapse?</h3>
-        <p id="whyText">—</p>
-      </div>
-    </aside>
-  </div>
-
-  <!-- ===== STAGE 3: AUDIT & VERIFY (REPAIR) ===== -->
-  <section class="panel repair-section-card" id="splitRepairSection" data-workspace="repair" aria-labelledby="splitRepairHeading">
-    <h2 id="splitRepairHeading">Audit &amp; repair your own split (CSV / JSON)</h2>
-    <details class="reference split-audit-details" id="splitAuditDetails" open>
-      <summary>Detect source leaks and compute verified zero-leakage repairs</summary>
-      <p class="panel-sub">Paste or upload crop windows with columns <code>sample_id,source_id,split,x,y,width,height</code> (or JSON). Flags shared sources, computes exact pixel overlaps, and offers two verified zero-leakage repairs: globally exact minimal-movement group re-split (up to 2,000 rows, 0% loss) or locked-test minimal drop (0 test rows moved). <strong>Caveat:</strong> shared sources flag leakage <em>risk</em>, not accuracy inflation by themselves.</p>
-      <div class="btn-row">
-        <button type="button" class="btn btn-small" id="loadLeakySplitBtn">Load leaky example</button>
-        <button type="button" class="btn btn-small" id="loadCleanSplitBtn">Load clean example</button>
-        <button type="button" class="btn btn-small btn-primary" id="runSplitAuditBtn">Audit &amp; repair split</button>
-        <button type="button" class="btn btn-small btn-ghost" id="uploadSplitBtn">Upload CSV/JSON</button>
+    <div class="dropzone" id="splitDropZone">
+      <p class="dropzone-title">Drop CSV or JSON here</p>
+      <p class="dropzone-meta">Up to 2,000 rows &middot; 500,000 bytes</p>
+      <div class="btn-row dropzone-actions">
+        <button type="button" class="btn btn-primary" id="uploadSplitBtn">Choose file</button>
         <input type="file" id="splitAuditFile" accept=".csv,.json,text/csv,application/json" hidden>
       </div>
-      <label class="sr-only" for="splitAuditInput">Split CSV or JSON input</label>
-      <textarea id="splitAuditInput" class="split-textarea" rows="8" spellcheck="false" placeholder="sample_id,source_id,split,x,y,width,height&#10;s1,scene_01,train,0,0,100,100&#10;s2,scene_01,test,20,0,100,100"></textarea>
-      <p class="error" id="splitAuditError" role="alert" hidden></p>
+    </div>
+
+    <div class="audit-quick-links">
+      <button type="button" class="text-link" id="loadLeakySplitBtn">Try a leaky sample dataset &rarr;</button>
+      <button type="button" class="text-link" id="loadCleanSplitBtn">Try a clean sample dataset &rarr;</button>
+    </div>
+
+    <details class="nested-disclosure" id="manualCsvDetails">
+      <summary>Paste CSV or JSON manually &amp; view required columns</summary>
+      <div class="nested-body">
+        <p class="panel-sub">Required columns: <code>sample_id,source_id,split,x,y,width,height</code> (or JSON objects). Coordinates are non-negative integers; width and height are positive integers; include both <code>train</code> and <code>test</code> rows.</p>
+        <label class="sr-only" for="splitAuditInput">Split CSV or JSON input</label>
+        <textarea id="splitAuditInput" class="split-textarea" rows="7" spellcheck="false" placeholder="sample_id,source_id,split,x,y,width,height&#10;s1,scene_01,train,0,0,100,100&#10;s2,scene_01,test,20,0,100,100"></textarea>
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary btn-small" id="runSplitAuditBtn">Audit &amp; repair split</button>
+        </div>
+      </div>
+    </details>
+
+    <p class="error" id="splitAuditError" role="alert" hidden></p>
+
+    <div id="auditResultsWrap" class="audit-results-wrap" hidden>
+      <div class="audit-verdict-head">
+        <h2 id="auditVerdictTitle">Audit results</h2>
+        <p class="control-note" id="auditVerdictCaveat">Shared sources flag leakage <em>risk</em>; retrain and evaluate your model on the repaired split to measure accuracy impact.</p>
+      </div>
       <div id="splitAuditMetrics" class="split-metrics" aria-live="polite"></div>
-      <div id="splitSourceBreakdown" class="source-chips"></div>
-      <div id="splitAuditPairs" class="table-wrap"></div>
+
       <div id="splitRepairPanel" class="repair-panel" hidden>
-        <h3 class="mini-heading">Verified Leakage Repair — Before vs After</h3>
+        <h3 class="mini-heading">Repair your split</h3>
         <div class="repair-grid" id="splitRepairCards"></div>
         <div class="btn-row">
-          <button type="button" class="btn btn-small btn-primary" id="applyGroupSplitBtn" disabled>Apply group-split &amp; re-audit</button>
+          <button type="button" class="btn btn-primary btn-small" id="applyGroupSplitBtn" disabled>Apply group-split &amp; re-audit</button>
           <button type="button" class="btn btn-small" id="downloadGroupSplitBtn" disabled>Download group-split CSV</button>
           <button type="button" class="btn btn-small btn-ghost" id="downloadLockedDropBtn" disabled>Download locked-test CSV</button>
         </div>
       </div>
-    </details>
-  </section>
 
-  <section class="panel bootstrap-card" id="bootstrapCard" data-workspace="repair" aria-labelledby="bootstrapHeading">
-    <div class="panel-head">
-      <div>
-        <h2 id="bootstrapHeading">Source-level bootstrap (95% CI) &amp; disjoint cohorts</h2>
-        <p class="panel-sub">Tests whether the leakage drop holds across resampled image subsets &mdash; not just fresh coin-flip labels on fixed images.</p>
-      </div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-primary btn-small" id="runBootstrapBtn">Run 1,000 bootstraps</button>
-        <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="bootstrap">Expand</button>
-      </div>
+      <details class="nested-disclosure" id="auditDetailReportDetails">
+        <summary>View detailed source breakdown &amp; overlapping pairs</summary>
+        <div class="nested-body">
+          <div id="splitSourceBreakdown" class="source-chips"></div>
+          <div id="splitAuditPairs" class="table-wrap"></div>
+        </div>
+      </details>
     </div>
-    <p id="bootstrapSummary" class="audit-summary" aria-live="polite">Click &ldquo;Run 1,000 bootstraps&rdquo; to compute 95% confidence intervals and disjoint cohort checks for the active condition.</p>
-    <div class="split-metrics" id="bootstrapMetrics" aria-live="polite"></div>
-    <canvas id="bootstrapCanvas" width="992" height="230" class="chart-canvas" role="img" aria-label="Bootstrap histogram of accuracy drop after same-source exclusion with 95% confidence interval"></canvas>
-    <div class="table-wrap" id="cohortTableWrap"></div>
-    <p class="control-note" id="bootstrapDistinctionNote"></p>
-  </section>
 
-  <section class="panel" id="reproPanel" data-workspace="repair" aria-labelledby="reproHeading">
-    <div class="panel-head">
-      <div>
-        <h2 id="reproHeading">Reproduce 100 experiments live</h2>
-        <p class="panel-sub">100 seeds &middot; 6 conditions &middot; 38,400 test predictions &middot; baseline, placebo exclusion and same-source exclusion in a Web Worker.</p>
-      </div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-primary btn-small" id="runBatchBtn">Run 100 experiments</button>
-        <button type="button" class="btn btn-small btn-ghost" id="cancelBatchBtn" disabled>Cancel</button>
-        <button type="button" class="btn btn-small btn-ghost" id="exportCsvBtn" disabled>Export CSV</button>
-        <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="audit">Expand</button>
-      </div>
-    </div>
-    <div id="batchProgressWrap" class="batch-progress">
-      <progress id="batchProgress" max="100" value="0"></progress>
-      <span id="batchStatus" aria-live="polite">Idle — click &ldquo;Run 100 experiments&rdquo; to recompute all 38,400 predictions live.</span>
-    </div>
-    <p class="error" id="batchError" role="alert" hidden></p>
-    <canvas id="auditChartCanvas" width="992" height="270" class="chart-canvas" role="img" aria-label="100-seed counterfactual leakage audit chart comparing baseline, placebo and same-source exclusion"></canvas>
-    <div id="batchTableWrap" class="table-wrap" hidden></div>
-  </section>
-
-  <section class="panel" id="randomizationPanel" data-workspace="repair" aria-labelledby="randHeading">
-    <div class="panel-head">
-      <div>
-        <h2 id="randHeading">Label randomization test (1,000 coin-flip rounds)</h2>
-        <p class="panel-sub">Re-draws 1,000 independent label sets on the same fixed images and neighbour graph to compare baseline against same-source exclusion.</p>
-      </div>
-      <div class="btn-row">
-        <button type="button" class="btn btn-primary btn-small" id="runRandBtn">Run 1,000 rounds (~25 ms)</button>
-        <button type="button" class="btn btn-small btn-ghost chart-expand-btn" data-expand-chart="rand">Expand</button>
-      </div>
-    </div>
-    <p id="randSummary" class="audit-summary" aria-live="polite">Click &ldquo;Run 1,000 rounds&rdquo; to test the current seed and condition across 1,000 fresh coin-flip label draws.</p>
-    <canvas id="randCanvas" width="992" height="230" class="chart-canvas" role="img" aria-label="1,000-round label randomization accuracy distribution chart"></canvas>
-  </section>
-
-  <section class="panel" id="evidenceCard" data-workspace="repair" aria-labelledby="evidenceHeading">
-    <h2 id="evidenceHeading">Export &amp; verify evidence (Protocol V1 / V2 / V3)</h2>
-    <p class="panel-sub">Export the current 1-NN coin-flip run as V3 JSON or verify a V1, V2 or V3 record. Synthetic and satellite records replay offline from bundled code and data. Custom photos store only a pixel digest &mdash; reload the local image to verify.</p>
-    <p class="flip-notice" id="evidenceModeNote" role="status" hidden></p>
-    <div class="btn-row">
-      <button type="button" class="btn btn-primary btn-small" id="exportBtn">Export evidence v3 (.json)</button>
-      <button type="button" class="btn btn-small" id="importBtn">Verify evidence file</button>
-      <button type="button" class="btn btn-small btn-ghost" id="tamperDemoBtn">Test tampered copy</button>
-      <button type="button" class="btn btn-small btn-ghost" id="copyLinkBtn">Copy shareable link</button>
-      <span id="copyLinkStatus" class="control-note" role="status" aria-live="polite"></span>
-      <input type="file" id="importInput" accept=".json,application/json" hidden>
-    </div>
-    <div id="importResult" class="import-result" aria-live="polite"></div>
-
-    <details class="reference">
-      <summary>Precomputed reference tables &mdash; 100 seeds (label round 1)</summary>
-      <p>Precomputed with <code>node scripts/run100.mjs</code> and <code>node scripts/run-audit100.mjs</code> using seeds 1&ndash;100. Use <em>Run 100 experiments</em> above to reproduce them live in your browser.</p>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Condition</th><th>Correct / 6,400</th><th>Accuracy</th><th>Same-source / 6,400</th><th>Per-seed range (/64)</th></tr></thead>
-          <tbody>
-            <tr><td>80% overlap</td><td>6,400</td><td>100%</td><td>6,400</td><td>64&ndash;64</td></tr>
-            <tr><td>60% overlap</td><td>6,375</td><td>99.61%</td><td>6,345</td><td>62&ndash;64</td></tr>
-            <tr><td>40% overlap</td><td>5,176</td><td>80.88%</td><td>4,000</td><td>41&ndash;60</td></tr>
-            <tr><td>20% overlap</td><td>3,538</td><td>55.28%</td><td>743</td><td>26&ndash;45</td></tr>
-            <tr><td>Same source, 0% overlap</td><td>3,216</td><td>50.25%</td><td>49</td><td>21&ndash;42</td></tr>
-            <tr><td>Unseen source images</td><td>3,158</td><td>49.34%</td><td>0</td><td>21&ndash;41</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Condition</th><th>Baseline / 6,400</th><th>Excluded / 6,400</th><th>Placebo / 6,400</th><th>Changed</th><th>Drop (pp)</th></tr></thead>
-          <tbody>
-            <tr><td>80% overlap</td><td>6,400 (100%)</td><td>3,236 (50.56%)</td><td>6,400 (100%)</td><td>3,164</td><td>49.44</td></tr>
-            <tr><td>60% overlap</td><td>6,375 (99.61%)</td><td>3,218 (50.28%)</td><td>6,375 (99.61%)</td><td>3,157</td><td>49.33</td></tr>
-            <tr><td>40% overlap</td><td>5,176 (80.88%)</td><td>3,160 (49.38%)</td><td>5,181 (80.95%)</td><td>2,016</td><td>31.50</td></tr>
-            <tr><td>20% overlap</td><td>3,538 (55.28%)</td><td>3,155 (49.3%)</td><td>3,546 (55.41%)</td><td>383</td><td>5.98</td></tr>
-            <tr><td>Same source, 0% overlap</td><td>3,216 (50.25%)</td><td>3,187 (49.8%)</td><td>3,213 (50.2%)</td><td>29</td><td>0.45</td></tr>
-            <tr><td>Unseen source images</td><td>3,158 (49.34%)</td><td>3,158 (49.34%)</td><td>3,155 (49.3%)</td><td>0</td><td>0.00</td></tr>
-          </tbody>
-        </table>
+    <details class="nested-disclosure evidence-protocol-block" id="evidenceProtocolDetails">
+      <summary>Export &amp; verify replayable Evidence (Protocol V1 / V2 / V3)</summary>
+      <div class="nested-body" id="evidenceCard">
+        <p class="panel-sub">Export the active 1-NN coin-flip run as V3 JSON or verify a V1, V2 or V3 record. Synthetic and satellite records replay offline from bundled code and data. Custom photos store only a pixel digest — reload the original photo to verify.</p>
+        <p class="flip-notice" id="evidenceModeNote" role="status" hidden></p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary btn-small" id="exportBtn">Export evidence v3 (.json)</button>
+          <button type="button" class="btn btn-small" id="importBtn">Verify evidence file</button>
+          <button type="button" class="btn btn-small btn-ghost" id="tamperDemoBtn">Test tampered copy</button>
+          <button type="button" class="btn btn-small btn-ghost" id="copyLinkBtn">Copy shareable link</button>
+          <span id="copyLinkStatus" class="control-note" role="status" aria-live="polite"></span>
+          <input type="file" id="importInput" accept=".json,application/json" hidden>
+        </div>
+        <div id="importResult" class="import-result" aria-live="polite"></div>
       </div>
     </details>
   </section>
 
-  <section class="method-panel" id="methodSection" aria-labelledby="methodHeading">
-    <details class="editorial-disclosure" id="methodDetails">
-      <summary id="methodHeading">
-        <span>Methodology, experimental protocol &amp; limits</span>
-        <span class="disclosure-hint" aria-hidden="true"></span>
-      </summary>
-      <ol class="method-list">
-        <li><strong>192 synthetic sources</strong> (20&times;10 pixels, values 0&ndash;63) are generated from the pixel seed. Each source gets an independent coin-flip label from a separate stream.</li>
-        <li><strong>Test:</strong> the left 10&times;10 crop of sources 1&ndash;64, locked in every condition. <strong>Training:</strong> 64 fixed crops from sources 65&ndash;128, plus a second crop from each test source shifted by 2&ndash;10 pixels (80%&ndash;0% shared pixels) &mdash; or, for <em>Unseen source images</em>, crops from sources 129&ndash;192.</li>
-        <li>The model sees only <strong>64-bin colour histograms</strong>. It predicts the label of the nearest training histogram (squared Euclidean distance, lowest index wins ties). Test labels are used afterwards, for scoring only &mdash; the prediction code has no parameter that could receive them.</li>
-        <li><strong>Counterfactual leakage audit:</strong> on the clean baseline, each query is re-predicted after excluding its own same-source training row and separately after excluding a deterministic different-source placebo row (<code>64 + ((testIndex + 1) % 64)</code>). Original indices and lowest-index tie-breaking are preserved.</li>
-        <li><strong>Controls:</strong> at 0% overlap the two crops share no pixel but still come from the same source; <em>Unseen source images</em> removes the shared source entirely. Redrawing labels changes every answer while neighbour choices stay identical, proving the choice is made from pixels alone.</li>
-        <li><strong>Real imagery, multi-model &amp; statistical extensions (v4):</strong> the same 192-source protocol runs on 192 bundled Copernicus Sentinel-2 (EuroSAT) patches under both coin-flip labels and authentic 10-class land-cover labels across 5 test-label-blind classifiers (<code>1-NN</code>, <code>5-NN</code>, <code>Logistic Regression</code>, <code>Decision Tree</code>, <code>Random Guess</code>), alongside two-axis Leakage Stress Tests, source-level bootstrap 95% CIs, exact minimal-movement Leakage Repair (up to 2,000 rows), and Evidence Protocol V1/V2/V3 replay.</li>
-      </ol>
-      <p class="panel-sub"><strong>Limits:</strong> synthetic runs test coin-flip noise by construction; real Sentinel-2 runs test 192 downsampled 20&times;10 EuroSAT patches (both coin-flip labels and 10 authentic land-cover classes). Custom single-image slicing produces regional strips from one photo, not independent scenes. Label randomization varies labels on fixed images, whereas source-level bootstrap resamples images with replacement. The deterministic placebo index assumes the fixed 64-test / 128-train layout.</p>
+  <!-- ==================== 4. METHODOLOGY ==================== -->
+  <section class="workspace-section" id="methodSection" data-workspace="methodology" aria-labelledby="methodHeading" hidden>
+    <header class="section-head">
+      <p class="eyebrow">Methodology</p>
+      <h1 class="section-title" id="methodHeading">How the system works</h1>
+      <p class="section-lede">Ten short technical notes covering data construction, causal isolation, repair guarantees and limits.</p>
+    </header>
+
+    <div class="method-accordion">
+      <details class="method-item" id="method-01" open>
+        <summary><span class="method-num">01</span><span class="method-title">Dataset construction</span><span class="study-toggle" aria-hidden="true"></span></summary>
+        <p>Each run creates or loads <strong>192 source strips</strong> of 20&times;10 pixels (values 0&ndash;63). Synthetic mode generates them deterministically from the pixel seed. Real Satellite mode bundles 192 authentic Copernicus Sentinel-2 patches from EuroSAT (MIT License), downsampled via centered 64&times;32 BOX averaging and quantized with a zero-corpus-fitting 64-bin luminance/chroma map. Custom mode slices one uploaded photo into 192 regional strips locally in the browser.</p>
+      </details>
+      <details class="method-item" id="method-02">
+        <summary><span class="method-num">02</span><span class="method-title">Train and test split</span><span class="study-toggle" aria-hidden="true"></span></summary>
+        <p>The test set consists of the left 10&times;10 crop from sources 1&ndash;64 and stays locked across every condition. Training always contains 128 crops: 64 fixed crops from sources 65&ndash;128, plus 64 paired crops taken from the test sources shifted by 2&ndash;10 pixels (80% to 0% shared pixels) &mdash; or, in the <em>Unseen source images</em> control, from sources 129&ndash;192.</p>
+      </details>
+      <details class="method-item" id="method-03">
+        <summary><span class="method-num">03</span><span class="method-title">Histogram classifier &amp; model suite</span><span class="study-toggle" aria-hidden="true"></span></summary>
+        <p>The primary 1-NN model converts each 10&times;10 crop into a 64-bin colour histogram and predicts the label of the nearest training histogram (squared Euclidean distance; lowest training index breaks ties). Test labels enter only during scoring. The multi-model suite adds 5-NN, multinomial Logistic Regression, a Gini Decision Tree (CART) and a seeded Random Guess baseline.</p>
+      </details>
+      <details class="method-item" id="method-04">
+        <summary><span class="method-num">04</span><span class="method-title">Counterfactual exclusion</span><span class="study-toggle" aria-hidden="true"></span></summary>
+        <p>On every clean baseline run, each test query is re-predicted after excluding its own same-source training row (if present) while preserving original indices and tie-breaking. Predictions that switch labels after exclusion prove direct causal dependence on that reused source.</p>
+      </details>
+      <details class="method-item" id="method-05">
+        <summary><span class="method-num">05</span><span class="method-title">Placebo control</span><span class="study-toggle" aria-hidden="true"></span></summary>
+        <p>To verify that the score drop is caused by source reuse rather than simply shrinking training size from 128 to 127, a separate run excludes one deterministic different-source placebo row: <code>64 + ((testIndex + 1) % 64)</code>. Across 100 synthetic seeds at 80% overlap, placebo exclusion stays at 100% while same-source exclusion collapses to 50.56%.</p>
+      </details>
+      <details class="method-item" id="method-06">
+        <summary><span class="method-num">06</span><span class="method-title">Expected accuracy formula</span><span class="study-toggle" aria-hidden="true"></span></summary>
+        <p>With balanced independent binary coin-flip labels and label-blind neighbour selection, let <code>q</code> be the fraction of test crops whose nearest neighbour shares their source. Matching-source picks are always correct (probability 1) and other-source picks guess at chance (0.5), giving exact expected accuracy <code>E[acc] = 0.5 + 0.5 &middot; q</code>. On Sentinel-2 at 0% overlap, <code>q = 14 / 64</code> predicts 60.9375%; 1,000 rounds measure 60.95%.</p>
+      </details>
+      <details class="method-item" id="method-07">
+        <summary><span class="method-num">07</span><span class="method-title">Statistical uncertainty</span><span class="study-toggle" aria-hidden="true"></span></summary>
+        <p>Pixel Alibi separates two uncertainty sources: <strong>label randomization</strong> redraws 1,000 coin-flip label sets on fixed images and neighbour choices, whereas <strong>source-level bootstrap</strong> resamples the 64 paired test-source outcomes with replacement (1,000 replicates) to produce 95% confidence intervals alongside disjoint cohort checks.</p>
+      </details>
+      <details class="method-item" id="method-08">
+        <summary><span class="method-num">08</span><span class="method-title">Leakage repair algorithm</span><span class="study-toggle" aria-hidden="true"></span></summary>
+        <p>The split auditor accepts up to 2,000 rows (500,000 bytes) in CSV or JSON. <strong>Strategy A (Minimal-Movement Group Split)</strong> assigns each unique <code>source_id</code> wholly to train or test via exact optimization minimising total rows moved while keeping both splits non-empty (0% loss). <strong>Strategy B (Locked-Test Minimal Drop)</strong> leaves every test row untouched and drops only training rows whose source appears in the test set. Both repairs are immediately re-audited for zero overlap.</p>
+      </details>
+      <details class="method-item" id="method-09">
+        <summary><span class="method-num">09</span><span class="method-title">Evidence verification (V1 / V2 / V3)</span><span class="study-toggle" aria-hidden="true"></span></summary>
+        <p>Evidence JSON records store seed, round, condition, neighbours, distances, predictions, counterfactual audit fields, and (in V3) dataset identity, quantizer metadata, optional bootstrap stats and a 32-bit FNV-1a pixel digest. Replaying checks exact internal consistency from scratch without trusting stored fields. The digest cannot authenticate authorship.</p>
+      </details>
+      <details class="method-item" id="method-10">
+        <summary><span class="method-num">10</span><span class="method-title">Limitations &amp; references</span><span class="study-toggle" aria-hidden="true"></span></summary>
+        <p>Synthetic runs test pure coin-flip noise. Real Sentinel-2 experiments evaluate 192 downsampled 20&times;10 patches from <a href="https://zenodo.org/records/7711810" target="_blank" rel="noopener noreferrer">EuroSAT (Zenodo 10.5281/zenodo.7711810)</a> by Helber et al. (MIT License; contains modified Copernicus Sentinel data). Distinct patch IDs alone do not guarantee full geographic independence. Original 64&times;64 RGB previews in <code>assets/eurosat-64-sprite.webp</code> are shown for visual reference and verified bit-for-bit against the 20&times;10 model inputs. Custom single-image slicing creates regional strips from one photo, not independent scenes.</p>
+      </details>
+    </div>
+  </section>
+
+  <!-- ==================== DEDICATED INSPECT VIEW ==================== -->
+  <section class="workspace-section" id="inspectSection" data-workspace="investigate" aria-labelledby="inspectPageHeading" hidden>
+    <div class="inspect-topbar">
+      <button type="button" class="btn btn-small btn-ghost" id="backToExpBtn">&larr; Back to Experiment</button>
+      <h1 class="inspect-title" id="inspectPageHeading">Inspect predictions</h1>
+    </div>
+
+    <div class="panel controls-panel" aria-label="Inspect controls">
+      <div class="control-group">
+        <span class="control-label" id="conditionLabel">Training&ndash;test overlap</span>
+        <div class="segmented" id="conditionTabs" role="group" aria-labelledby="conditionLabel"></div>
+        <p class="control-note" id="conditionNote">Same test images in every condition. Only the second half of the training crops moves.</p>
+      </div>
+      <div class="control-group">
+        <form id="seedForm" class="seed-form" novalidate>
+          <label for="seedInput">Pixel seed</label>
+          <input id="seedInput" name="seed" type="text" inputmode="numeric" value="1" autocomplete="off" aria-describedby="seedError">
+          <button type="submit" class="btn btn-small">Apply</button>
+          <button type="button" class="btn btn-small btn-ghost" id="randomSeedBtn">Random</button>
+        </form>
+        <p class="error" id="seedError" role="alert" hidden></p>
+        <div class="control-actions">
+          <button type="button" class="btn btn-small" id="redrawBtn">Redraw all labels</button>
+          <span class="control-note" id="labelRoundNote">Label round 1. Images and neighbour choices do not change &mdash; only the answers do.</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="layout">
+      <section class="panel" aria-labelledby="gridHeading">
+        <div class="panel-head">
+          <h2 id="gridHeading">64 locked test predictions</h2>
+          <div class="segmented view-toggle" id="gridViewTabs" role="group" aria-label="Grid view mode">
+            <button type="button" data-view="accuracy" aria-pressed="true">Accuracy</button>
+            <button type="button" data-view="attribution" aria-pressed="false">Attribution</button>
+          </div>
+        </div>
+        <p class="panel-sub">Use <span class="kbd">&#8592;</span><span class="kbd">&#8594;</span><span class="kbd">&#8593;</span><span class="kbd">&#8595;</span> after clicking a tile.</p>
+        <p class="flip-notice" id="gridAttributionNote" role="status" aria-live="polite" hidden></p>
+        <div id="testGrid" class="test-grid" role="group" aria-label="64 test tiles"></div>
+        <div class="legend" id="accuracyLegend" aria-hidden="true">
+          <span><i class="swatch swatch-test"></i>Test tile</span>
+          <span><i class="swatch swatch-train"></i>Training crop</span>
+          <span><i class="swatch swatch-shared"></i>Shared pixels</span>
+          <span><b class="ok">&#10003;</b> correct</span>
+          <span><b class="bad">&#10007;</b> wrong</span>
+        </div>
+        <div class="legend attribution-legend" id="attributionLegend" hidden></div>
+        <form id="gotoForm" class="goto-form" novalidate>
+          <label for="gotoInput">Go to tile</label>
+          <input id="gotoInput" type="text" inputmode="numeric" value="1" aria-describedby="gotoError">
+          <button type="submit" class="btn btn-small">Inspect</button>
+          <span class="error inline" id="gotoError" role="alert" hidden></span>
+        </form>
+
+        <h3 class="subsection">Six training conditions</h3>
+        <div class="legend compare-legend" aria-hidden="true">
+          <span><i class="swatch swatch-bar-same"></i>Same-source</span>
+          <span><i class="swatch swatch-bar-chance"></i>Other-source correct</span>
+        </div>
+        <div id="compareBars" class="compare-bars"></div>
+      </section>
+
+      <aside class="panel inspector" id="inspectorPanel" aria-labelledby="inspectorHeading">
+        <div class="panel-head">
+          <div>
+            <h2 id="inspectorHeading">Prediction detail</h2>
+            <p class="panel-sub" id="inspectorTitle">—</p>
+          </div>
+        </div>
+
+        <div class="pair">
+          <figure>
+            <canvas id="testCanvas" width="10" height="10" role="img" aria-label="Selected test crop"></canvas>
+            <figcaption><span class="frame-chip chip-test">TEST</span> <span id="testCaption">—</span></figcaption>
+          </figure>
+          <figure>
+            <canvas id="trainCanvas" width="10" height="10" role="img" aria-label="Training crop chosen by the model"></canvas>
+            <figcaption><span class="frame-chip chip-train">TRAIN</span> <span id="trainCaption">—</span></figcaption>
+          </figure>
+        </div>
+
+        <div class="orig-patch-block" id="origPatchBlock" hidden>
+          <h3 class="mini-heading">Original Sentinel-2 patch (64&times;64) vs model input</h3>
+          <div class="orig-patch-row">
+            <canvas id="origPatchCanvas" width="180" height="180" class="orig-patch-canvas" role="img" aria-label="Original 64 by 64 EuroSAT Sentinel-2 patch with crop window overlays"></canvas>
+            <p class="source-caption" id="origPatchCaption">Bright band marks the centered 64&times;32 strip downsampled to the 20&times;10 model input below. Blue = test crop, red = training crop.</p>
+          </div>
+        </div>
+
+        <canvas id="sourceCanvas" width="400" height="248" class="source-canvas" role="img" aria-label="Source image showing test and training windows"></canvas>
+        <p class="source-caption" id="sourceCaption">—</p>
+
+        <div class="hist-block">
+          <h3 class="mini-heading">Model input: 64-bin colour histogram</h3>
+          <canvas id="histCanvas" width="384" height="84" class="hist-canvas" role="img" aria-label="64-bin colour histogram comparison between test crop and chosen training crop"></canvas>
+          <p class="source-caption" id="histCaption">—</p>
+        </div>
+
+        <div class="tile-audit-box" id="tileAuditBox">
+          <h3 class="mini-heading">Counterfactual exclusion (clean baseline)</h3>
+          <dl class="facts compact-facts" id="tileAuditList"></dl>
+          <div class="btn-row">
+            <button type="button" class="btn btn-small" id="toggleAltCropBtn" aria-expanded="false" aria-controls="altCropPanel">Show alternative crop</button>
+          </div>
+          <div id="altCropPanel" class="alt-crop-panel" hidden>
+            <canvas id="altCanvas" width="10" height="10" role="img" aria-label="Alternative training crop selected after same-source exclusion"></canvas>
+            <p class="source-caption" id="altCropCaption">—</p>
+          </div>
+        </div>
+
+        <dl class="facts" id="factList"></dl>
+
+        <div class="flip-box" id="flipBox">
+          <h3>Flip one training label</h3>
+          <p id="flipIntro">Forecast which predictions depend on any training row (1&ndash;128), then recompute from scratch to verify.</p>
+          <p class="flip-notice" id="flipClearedNote" role="status" aria-live="polite" hidden></p>
+          <div id="flipPreviewArea">
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-small" id="flipPreviewBtn">Forecast the flip</button>
+              <button type="button" class="btn btn-small" id="flipUnusedBtn">Forecast unused row</button>
+            </div>
+            <form id="flipRowForm" class="row-flip-form" novalidate>
+              <label for="flipRowInput">Or row (1&ndash;128)</label>
+              <input id="flipRowInput" type="text" inputmode="numeric" value="1" autocomplete="off" aria-describedby="flipRowError">
+              <button type="submit" class="btn btn-small">Forecast</button>
+            </form>
+            <p class="error" id="flipRowError" role="alert" hidden></p>
+          </div>
+          <div id="flipForecast" aria-live="polite" hidden>
+            <p id="flipForecastText"></p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-primary btn-small" id="flipApplyBtn">Apply flip</button>
+              <button type="button" class="btn btn-small btn-ghost" id="flipCancelBtn">Cancel</button>
+            </div>
+          </div>
+          <div id="flipResult" aria-live="polite" hidden>
+            <p id="flipResultText"></p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-small" id="undoFlipBtn">Undo flip</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="why-box">
+          <h3>Why does the score collapse?</h3>
+          <p id="whyText">—</p>
+        </div>
+      </aside>
+    </div>
+
+    <details class="nested-disclosure" id="auditPanelDetails">
+      <summary>Counterfactual exclusion summary (baseline vs placebo vs excluded)</summary>
+      <div class="nested-body" id="auditPanel" tabindex="-1">
+        <p class="flip-notice" id="auditFlipNote" role="status" aria-live="polite" hidden></p>
+        <div id="auditBars" class="audit-bars"></div>
+        <p id="auditSummary" class="audit-summary" aria-live="polite"></p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-primary btn-small" id="inspectAffectedBtn">Inspect affected predictions</button>
+          <button type="button" class="btn btn-small btn-ghost" id="openAttributionBtn">Highlight on attribution map</button>
+        </div>
+      </div>
+    </details>
+
+    <details class="nested-disclosure" id="challengeDetails">
+      <summary>Blind 3-model detective challenge</summary>
+      <div class="nested-body" id="challengeCard">
+        <p class="panel-sub">Three anonymous models share the same 64 locked test tiles, 128 training rows and 1-NN classifier. Only the split differs.</p>
+        <div class="challenge-grid challenge-grid-3">
+          <div class="challenge-model">
+            <span class="challenge-tag">Model A</span>
+            <strong class="challenge-acc" id="challengeAccA">—</strong>
+            <span class="challenge-meta">128 train / 64 test &middot; 1-NN</span>
+          </div>
+          <div class="challenge-model">
+            <span class="challenge-tag">Model B</span>
+            <strong class="challenge-acc" id="challengeAccB">—</strong>
+            <span class="challenge-meta">128 train / 64 test &middot; 1-NN</span>
+          </div>
+          <div class="challenge-model">
+            <span class="challenge-tag">Model C</span>
+            <strong class="challenge-acc" id="challengeAccC">—</strong>
+            <span class="challenge-meta">128 train / 64 test &middot; 1-NN</span>
+          </div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn btn-small" id="trustModelABtn">Trust Model A</button>
+          <button type="button" class="btn btn-small" id="trustModelBBtn">Trust Model B</button>
+          <button type="button" class="btn btn-small" id="trustModelCBtn">Trust Model C</button>
+          <button type="button" class="btn btn-small btn-ghost" id="trustNeitherBtn">Neither &mdash; inspect data</button>
+        </div>
+        <div id="challengeReveal" class="challenge-reveal" aria-live="polite" hidden>
+          <p id="challengeRevealText"></p>
+          <div class="btn-row">
+            <button type="button" class="btn btn-small" id="inspectModelABtn">Inspect Model A (80%)</button>
+            <button type="button" class="btn btn-small" id="inspectModelBBtn">Inspect Model B (40%)</button>
+            <button type="button" class="btn btn-small" id="inspectModelCBtn">Inspect Model C (Unseen)</button>
+            <button type="button" class="btn btn-small btn-ghost" id="resetChallengeBtn">Reset</button>
+          </div>
+          <h3 class="mini-heading">Investigative checklist</h3>
+          <div class="detective-steps" id="detectiveChecklist"></div>
+          <div id="detectiveFinalRow" hidden>
+            <p class="control-note"><strong>Re-evaluate:</strong> which model has a valid evaluation?</p>
+            <div class="btn-row">
+              <button type="button" class="btn btn-small" id="finalModelABtn">Model A</button>
+              <button type="button" class="btn btn-small" id="finalModelBBtn">Model B</button>
+              <button type="button" class="btn btn-small" id="finalModelCBtn">Model C</button>
+              <button type="button" class="btn btn-small btn-ghost" id="finalNeitherBtn">Neither</button>
+            </div>
+            <p class="audit-summary" id="detectiveVerdict" aria-live="polite" hidden></p>
+          </div>
+        </div>
+      </div>
     </details>
   </section>
 
+  <!-- Chart Lightbox (exact 960:420 aspect ratio, scrollable on narrow viewports) -->
   <div id="chartLightbox" class="chart-lightbox" role="dialog" aria-modal="true" aria-labelledby="lightboxTitle" hidden>
     <div class="chart-lightbox-card">
       <div class="panel-head">
@@ -641,7 +792,7 @@
   </div>
 
   <footer>
-    <p>Pixel Alibi &middot; Code Olympics Winter 2026, Freestyle &middot; 100% local in your browser, zero runtime dependencies. Includes synthetic controls, 192 Copernicus Sentinel-2 (EuroSAT, MIT License) patches, 5 classifiers, exact Leakage Repair, and Evidence Protocol V1/V2/V3. An evidence replay checks internal consistency; it cannot prove who produced a file.</p>
+    <p>Pixel Alibi &middot; 100% local in your browser, zero runtime dependencies. Includes synthetic controls, 192 Copernicus Sentinel-2 (EuroSAT, MIT License) patches, exact Leakage Repair, and Evidence Protocol V1/V2/V3.</p>
   </footer>
 </main>
 <noscript><p class="noscript">This experiment needs JavaScript: every number on the page is recomputed live in your browser.</p></noscript>
