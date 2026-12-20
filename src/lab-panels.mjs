@@ -106,6 +106,7 @@ export function createLabPanels(doc, callbacks) {
 
   let flowExcluded = false;
   let flowProgress = 0;
+  let flowHovered = -1;
   let flowRafId = null;
   let lastFlowKey = "";
   let tourIndex = -1;
@@ -222,6 +223,7 @@ export function createLabPanels(doc, callbacks) {
     drawLeakageFlow(els.flowCanvas, ctx.baselineResult, ctx.baselineAudit, {
       progress: flowProgress,
       selectedTest: ctx.selectedTest,
+      hoveredTest: flowHovered,
     });
     updateFlowReadout(ctx);
   }
@@ -787,13 +789,42 @@ export function createLabPanels(doc, callbacks) {
     animateFlowTo(flowExcluded ? 1 : 0);
   });
 
+  function flowCanvasCoords(event) {
+    const rect = els.flowCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const logicalW = Number(els.flowCanvas.dataset?.logicalWidth) || els.flowCanvas.width;
+    const logicalH = Number(els.flowCanvas.dataset?.logicalHeight) || els.flowCanvas.height;
+    return {
+      x: ((event.clientX - rect.left) / rect.width) * logicalW,
+      y: ((event.clientY - rect.top) / rect.height) * logicalH,
+      logicalW,
+      logicalH,
+    };
+  }
+
+  els.flowCanvas.addEventListener("mousemove", (event) => {
+    if (!lastContext || lastContext.customEmpty || !lastContext.baselineResult) return;
+    const coords = flowCanvasCoords(event);
+    if (!coords) return;
+    const idx = flowHitTestTestTile(coords.x, coords.y, coords.logicalW, coords.logicalH);
+    if (idx !== flowHovered) {
+      flowHovered = idx;
+      drawFlowFrame(lastContext);
+    }
+  });
+
+  els.flowCanvas.addEventListener("mouseleave", () => {
+    if (flowHovered !== -1) {
+      flowHovered = -1;
+      if (lastContext) drawFlowFrame(lastContext);
+    }
+  });
+
   els.flowCanvas.addEventListener("click", (event) => {
     if (!lastContext || lastContext.customEmpty || !lastContext.baselineResult) return;
-    const rect = els.flowCanvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const x = ((event.clientX - rect.left) / rect.width) * els.flowCanvas.width;
-    const y = ((event.clientY - rect.top) / rect.height) * els.flowCanvas.height;
-    const idx = flowHitTestTestTile(x, y, els.flowCanvas.width, els.flowCanvas.height);
+    const coords = flowCanvasCoords(event);
+    if (!coords) return;
+    const idx = flowHitTestTestTile(coords.x, coords.y, coords.logicalW, coords.logicalH);
     if (idx >= 0) {
       markDetectiveStep("inspect");
       callbacks.onInspectTileFromFlow(idx);
@@ -938,6 +969,7 @@ export function createLabPanels(doc, callbacks) {
       }
       flowExcluded = false;
       flowProgress = 0;
+      flowHovered = -1;
       lastFlowKey = flowKey;
     }
     lastContext = ctx;

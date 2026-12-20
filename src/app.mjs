@@ -341,8 +341,11 @@ function clearCanvasToWhite(canvas) {
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
+  ctx.save();
+  if (typeof ctx.setTransform === "function") ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.restore();
 }
 
 function renderModeChrome() {
@@ -647,12 +650,12 @@ function renderInspector() {
   const histModel = histogramChartModel(model.testEntry.pixels, model.chosenEntry.pixels);
   drawHistogram(els.histCanvas, histModel);
   els.histCaption.textContent =
-    `64 colour bins (0–63) · blue = test tile, orange = chosen train crop · squared Euclidean distance = ${histModel.distance}`;
+    `64 colour bins (0–63) · blue = test tile, red = chosen train crop · squared Euclidean distance = ${histModel.distance}`;
 
   renderTileAudit(baselineAudit);
 
   els.sourceCaption.textContent = model.sameSourceChosen
-    ? `One source image. Blue outline = test window, orange outline = chosen training window, hatched = ${model.sharedPixelsWithChosen} shared pixels.`
+    ? `One source image. Blue outline = test window, red outline = chosen training window, hatched = ${model.sharedPixelsWithChosen} shared pixels.`
     : model.designedEntry
       ? `The chosen training crop comes from a different source image, so they share 0 pixels. The crop designed for this tile was train #${model.designedIndex + 1} — the model did not choose it.`
       : `The chosen training crop comes from a different source image, so they share 0 pixels. In Unseen source images every training crop comes from a new source.`;
@@ -2344,6 +2347,16 @@ function scrollSmooth(targetEl) {
     typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   targetEl.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+}
+
+const methodNavLink = $("methodNavLink");
+const methodDetails = $("methodDetails");
+if (methodNavLink && methodDetails) {
+  methodNavLink.addEventListener("click", (event) => {
+    event.preventDefault();
+    methodDetails.open = true;
+    scrollSmooth($("methodSection"));
+  });
 }
 
 els.findingRandomBtn.addEventListener("click", () => {
