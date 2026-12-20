@@ -18,9 +18,11 @@ Pixel Alibi's **Real Satellite Lab** bundles **192 distinct Copernicus Sentinel-
    - `y = Math.round(0.299 * R + 0.587 * G + 0.114 * B)`
    - `bin = (Math.min(15, y >> 4) << 2) | ((R >= G ? 1 : 0) << 1) | (B >= G ? 1 : 0)`
    No dataset statistics or thresholds are fitted across images.
-5. **Random-label protocol:** All original EuroSAT class names are displayed for provenance/inspection only and **never** used as model labels. Labels come exclusively from Pixel Alibi's independent coin-flip stream (`generateLabels(labelSeed, labelRound)`).
+5. **Label protocols.** The coin-flip experiment assigns one independent binary label to each patch with `generateLabels(labelSeed, labelRound)`. The 10-class experiment uses the original EuroSAT class IDs as targets. Both use the same pixel data.
 
 ## Full 192-Patch Source List
+
+The role column describes the fixed coin-flip experiment. In the land-cover experiment, three blocks of 64 patches rotate through the test role. Each patch supplies one test crop per condition across the three folds.
 
 | sourceId | Role | EuroSAT class | Original filename |
 |---:|---|---|---|

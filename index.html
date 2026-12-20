@@ -86,7 +86,7 @@
         <button type="button" data-mode="custom" aria-pressed="false">Your Own Image</button>
       </div>
     </div>
-    <p class="control-note" id="labModeBanner">Deterministic synthetic imagery (192 × 20×10 sources, pure coin-flip labels). Supports full V1/V2 seed-replay evidence files and 100-seed reproduction.</p>
+    <p class="control-note" id="labModeBanner">Deterministic synthetic imagery (192 × 20×10 sources, pure coin-flip labels). Supports V1/V2/V3 replayable evidence and 100-seed reproduction.</p>
     <div class="custom-upload-box" id="customImageDropZone" hidden>
       <p class="control-note"><strong>Your Own Image (100% local, never uploaded):</strong> drop or pick any PNG, JPG or WebP (≥ 80×40 px). <strong>Scientific caveat:</strong> slicing one photograph into 192 regional strips does <em>not</em> create 192 independent sources — regions from one photo share scene lighting and colours. For independent real-world scenes, use <em>Real Satellite Lab</em>.</p>
       <div class="btn-row">
@@ -534,7 +534,7 @@
 
   <section class="panel" id="evidenceCard" data-workspace="repair" aria-labelledby="evidenceHeading">
     <h2 id="evidenceHeading">Export &amp; verify evidence (Protocol V1 / V2 / V3)</h2>
-    <p class="panel-sub">Export self-contained, independently replayable evidence files across <strong>all three modes</strong>. Schema v3 records dataset ID, pixel digest, quantizer, label mode, model ID, counterfactual audit and optional bootstrap CI. Custom-image evidence stores only a digest (never your private image pixels); re-select the same local image to verify.</p>
+    <p class="panel-sub">Export the current 1-NN coin-flip experiment as V3 JSON or verify a V1, V2 or V3 record. Synthetic and satellite records replay with the bundled code and data. For a custom photo, load the original image before verification. The record contains a pixel digest and keeps your photo private.</p>
     <p class="flip-notice" id="evidenceModeNote" role="status" hidden></p>
     <div class="btn-row">
       <button type="button" class="btn btn-primary" id="exportBtn">Export evidence v3 (.json)</button>
