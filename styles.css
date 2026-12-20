@@ -45,7 +45,30 @@ main { max-width: 1240px; margin: 0 auto; padding: 0 20px 48px; }
 .brand-mark { color: #ffb35c; font-size: 18px; }
 .topbar-sub { color: #b9c4cf; font-size: 13px; letter-spacing: 0.04em; }
 
-.hero { padding: 38px 4px 8px; }
+.hero { padding: 24px 4px 8px; }
+.mode-bar { margin-top: 20px; padding: 14px 16px; border-top: 4px solid var(--ink); }
+.mode-tabs button { flex: 1 1 200px; }
+.custom-upload-box {
+  margin-top: 10px; padding: 12px 14px; border: 2px dashed #b8ab90;
+  border-radius: 10px; background: #fbf8f1;
+}
+.custom-upload-box.dragover { border-color: var(--blue); background: #eef4fb; }
+.real-vs-synth-card { border-top: 4px solid var(--orange); }
+.source-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.source-chip {
+  font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
+  border: 1px solid #d5cab3; background: #fbf8f1; color: var(--ink); font-variant-numeric: tabular-nums;
+}
+.source-chip-leaky { border-color: #d97706; background: #fff3dc; color: #7a3b00; }
+.repair-panel {
+  margin-top: 14px; padding: 12px 14px; border-radius: 10px;
+  background: #f1f8f4; border: 1px solid #b6dec7;
+}
+.repair-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.repair-card {
+  background: #fff; border: 1px solid #cde4d6; border-radius: 9px; padding: 10px 12px; font-size: 13px;
+}
+.repair-card strong { display: block; margin-bottom: 4px; color: var(--ink); }
 .eyebrow {
   text-transform: uppercase; letter-spacing: 0.18em; font-size: 12px; font-weight: 700;
   color: var(--teal); margin: 0 0 10px;
@@ -366,7 +389,7 @@ footer { color: var(--muted); font-size: 13px; padding: 8px 4px 0; }
   .controls-panel { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
-  .stat-row, .challenge-grid, .split-metrics { grid-template-columns: 1fr; }
+  .stat-row, .challenge-grid, .split-metrics, .repair-grid { grid-template-columns: 1fr; }
   .test-grid { gap: 5px; }
   .pair { grid-template-columns: 1fr 1fr; }
   h1 { font-size: 32px; }

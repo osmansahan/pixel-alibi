@@ -1,8 +1,8 @@
 // Pixel Alibi interface. All numbers shown here are recomputed live with
-// the modules in src/ — nothing is hard-coded from the 100-seed reference.
+// the modules in src/ — nothing is hard-coded from reference tables.
 // Dynamic DOM content is always built with createElement/textContent (no innerHTML).
 
-import { createExperiment } from "./experiment.mjs";
+import { createExperiment, createExperimentFromPixels } from "./experiment.mjs";
 import { CONDITIONS } from "./split.mjs";
 import {
   formatAuditCsv,
@@ -11,12 +11,18 @@ import {
   summarizeAuditBatch,
 } from "./audit.mjs";
 import {
+  createRealSatelliteExperiment,
+  REAL_SATELLITE_META,
+  runRealSatelliteBenchmark,
+} from "./real-satellite.mjs";
+import { sliceSingleImageIntoSources } from "./image-lab.mjs";
+import {
   auditCustomSplit,
   formatSplitCsv,
   parseSplitText,
+  repairCustomSplit,
   SAMPLE_SPLITS,
   SPLIT_AUDIT_MAX_BYTES,
-  suggestGroupSplit,
 } from "./split-audit.mjs";
 import {
   buildEvidence,
@@ -55,6 +61,12 @@ import {
 
 const $ = (id) => document.getElementById(id);
 const els = {
+  labModeTabs: $("labModeTabs"),
+  labModeBanner: $("labModeBanner"),
+  customImageDropZone: $("customImageDropZone"),
+  customImageBtn: $("customImageBtn"),
+  customImageInput: $("customImageInput"),
+  customImageStatus: $("customImageStatus"),
   heroScoreLine: $("heroScoreLine"),
   heroQuestion: $("heroQuestion"),
   investigateBtn: $("investigateBtn"),
@@ -79,6 +91,8 @@ const els = {
   statState: $("statState"),
   statMeta: $("statMeta"),
   statNotice: $("statNotice"),
+  realVsSynthCard: $("realVsSynthCard"),
+  realVsSynthTableWrap: $("realVsSynthTableWrap"),
   auditPanel: $("auditPanel"),
   auditFlipNote: $("auditFlipNote"),
   auditBars: $("auditBars"),
@@ -143,6 +157,7 @@ const els = {
   runRandBtn: $("runRandBtn"),
   randSummary: $("randSummary"),
   randCanvas: $("randCanvas"),
+  evidenceModeNote: $("evidenceModeNote"),
   exportBtn: $("exportBtn"),
   importBtn: $("importBtn"),
   tamperDemoBtn: $("tamperDemoBtn"),
@@ -154,15 +169,21 @@ const els = {
   loadCleanSplitBtn: $("loadCleanSplitBtn"),
   runSplitAuditBtn: $("runSplitAuditBtn"),
   uploadSplitBtn: $("uploadSplitBtn"),
-  downloadGroupSplitBtn: $("downloadGroupSplitBtn"),
   splitAuditFile: $("splitAuditFile"),
   splitAuditInput: $("splitAuditInput"),
   splitAuditError: $("splitAuditError"),
   splitAuditMetrics: $("splitAuditMetrics"),
+  splitSourceBreakdown: $("splitSourceBreakdown"),
   splitAuditPairs: $("splitAuditPairs"),
+  splitRepairPanel: $("splitRepairPanel"),
+  splitRepairCards: $("splitRepairCards"),
+  applyGroupSplitBtn: $("applyGroupSplitBtn"),
+  downloadGroupSplitBtn: $("downloadGroupSplitBtn"),
+  downloadLockedDropBtn: $("downloadLockedDropBtn"),
 };
 
 const state = {
+  mode: "synthetic", // "synthetic" | "satellite" | "custom"
   conditionId: "overlap80",
   selectedTest: 0,
   gridView: "accuracy",
@@ -176,19 +197,22 @@ const state = {
   clearedFlipNotice: null,
 };
 let experiment = createExperiment({ pixelSeed: 1, labelRound: 0 });
+let customSources = null;
+let customImageName = null;
 let baselineResult = null;
 let baselineAudit = null;
 let currentResult = null;
 let latestRandResult = null;
-let latestCustomSplitRecords = null;
+let latestRepair = null;
+let cachedRealVsSynth = null;
 
-// Cache clean baseline runs per (pixelSeed, labelRound) so toggling views or
-// switching conditions avoids recomputing all six conditions redundantly.
+// Cache clean baseline runs per (datasetId, pixelSeed, labelRound) so toggling
+// views or switching conditions avoids recomputing all six conditions.
 const baselineCache = new Map();
 let cachedExpKey = "";
 
 function ensureCacheKey() {
-  const key = `${experiment.pixelSeed}:${experiment.labelRound}`;
+  const key = `${experiment.datasetId}:${experiment.pixelSeed}:${experiment.labelRound}`;
   if (key !== cachedExpKey) {
     baselineCache.clear();
     cachedExpKey = key;
@@ -215,6 +239,18 @@ function el(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined && text !== null) node.textContent = text;
   return node;
+}
+
+function downloadBlob(content, mime, filename) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function clearSeedError() {
@@ -261,6 +297,97 @@ function factRowNode(label, valueNodes) {
   return row;
 }
 
+function renderModeChrome() {
+  els.labModeTabs.querySelectorAll("button").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.mode === state.mode));
+  });
+
+  const isSynth = state.mode === "synthetic";
+  const isSat = state.mode === "satellite";
+  const isCustom = state.mode === "custom";
+
+  els.customImageDropZone.hidden = !isCustom;
+  els.seedInput.disabled = !isSynth;
+  els.randomSeedBtn.disabled = !isSynth;
+  const applySeedBtn = els.seedForm.querySelector('button[type="submit"]');
+  if (applySeedBtn) applySeedBtn.disabled = !isSynth;
+
+  els.exportBtn.disabled = !isSynth;
+  els.tamperDemoBtn.disabled = !isSynth;
+  els.evidenceModeNote.hidden = isSynth;
+  els.evidenceModeNote.textContent = isSynth
+    ? ""
+    : "Seed-replay evidence export (schema v1/v2) applies to deterministic Synthetic Lab runs. Switch back to Synthetic Lab to export or test a tampered evidence copy.";
+
+  if (isSynth) {
+    els.labModeBanner.textContent =
+      "Deterministic synthetic imagery (192 × 20×10 sources, pure coin-flip labels). Supports full V1/V2 seed-replay evidence files and 100-seed reproduction.";
+  } else if (isSat) {
+    els.labModeBanner.textContent =
+      `${REAL_SATELLITE_META.sourceCount} real ${REAL_SATELLITE_META.dataset} patches · ${REAL_SATELLITE_META.license} · Quantizer: ${REAL_SATELLITE_META.quantizer}. Original land-cover labels are never passed to the model; only coin-flip labels are predicted.`;
+  } else {
+    els.labModeBanner.textContent = customImageName
+      ? `Showing "${customImageName}" sliced into 192 non-overlapping regional strips (processed locally in your browser; never uploaded). Regions from a single photo are not independent scenes.`
+      : "Upload a real PNG, JPG or WebP photo below to slice it into 192 regional strips locally in your browser.";
+  }
+}
+
+function renderRealVsSynth() {
+  if (state.mode !== "satellite") {
+    els.realVsSynthCard.hidden = true;
+    return;
+  }
+  if (!cachedRealVsSynth) {
+    const real = runRealSatelliteBenchmark({ labelSeed: 1, rounds: 1000 });
+    const synthExp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+    const synthRows = CONDITIONS.map((c) => {
+      const res = synthExp.run(c.id);
+      const aud = runLeakageAudit(res);
+      const rand = runLabelRandomization(res, aud, { rounds: 1000, startRound: 0 });
+      return {
+        conditionId: c.id,
+        label: c.label,
+        baselinePct: rand.origMeanPct,
+        excludedPct: rand.exclMeanPct,
+      };
+    });
+    cachedRealVsSynth = { real: real.rows, synth: synthRows };
+  }
+
+  const table = el("table", "live-table");
+  const thead = el("thead");
+  const hr = el("tr");
+  for (const h of [
+    "Condition",
+    "Synthetic (seed 1) baseline",
+    "Synthetic excluded",
+    "Real Sentinel-2 baseline",
+    "Real Sentinel-2 excluded",
+    "Real placebo",
+  ]) {
+    hr.append(el("th", "", h));
+  }
+  thead.append(hr);
+  const tbody = el("tbody");
+  for (let i = 0; i < CONDITIONS.length; i++) {
+    const s = cachedRealVsSynth.synth[i];
+    const r = cachedRealVsSynth.real[i];
+    const tr = el("tr");
+    tr.append(
+      el("td", "", r.label),
+      el("td", "", `${s.baselinePct}%`),
+      el("td", "", `${s.excludedPct}%`),
+      el("td", "", `${r.baselinePct}%`),
+      el("td", "", `${r.excludedPct}%`),
+      el("td", "", `${r.placeboPct}%`),
+    );
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  els.realVsSynthTableWrap.replaceChildren(table);
+  els.realVsSynthCard.hidden = false;
+}
+
 function renderChallenge() {
   const model = buildBlindChallengeModel(
     getCachedBaseline("overlap80"),
@@ -283,7 +410,7 @@ function renderChallenge() {
 
 function renderHero() {
   if (!currentResult || !baselineAudit) return;
-  const copy = heroCopyForRun(currentResult, baselineAudit);
+  const copy = heroCopyForRun(currentResult, baselineAudit, { mode: state.mode });
   els.heroScoreLine.textContent = copy.scoreLine;
   els.heroQuestion.textContent = copy.questionLine;
 
@@ -303,8 +430,14 @@ function renderHero() {
     state.flipTrainIndex !== null
       ? `Flip applied: train #${state.flipTrainIndex + 1}`
       : "Clean baseline";
+  const modeLabel =
+    state.mode === "satellite"
+      ? "Sentinel-2"
+      : state.mode === "custom"
+        ? "Custom image"
+        : `Seed ${experiment.pixelSeed}`;
   els.statMeta.textContent =
-    `Seed ${experiment.pixelSeed} · Label round ${experiment.labelRound + 1} · ${currentResult.condition.label}`;
+    `${modeLabel} · Label round ${experiment.labelRound + 1} · ${currentResult.condition.label}`;
   els.statNotice.hidden = !state.clearedFlipNotice;
   els.statNotice.textContent = state.clearedFlipNotice ?? "";
 }
@@ -386,7 +519,7 @@ function renderTileAudit(audit) {
   els.toggleAltCropBtn.textContent = state.showAltCrop ? "Hide alternative crop" : "Show alternative crop";
   els.altCropPanel.hidden = !state.showAltCrop;
   if (state.showAltCrop && altEntry) {
-    drawCrop(els.altCanvas, altEntry.pixels);
+    drawCrop(els.altCanvas, altEntry.pixels, altEntry.rgb || null);
     let note;
     if (row.excludedIndex === null) {
       note = " (same as original — no same-source row exists)";
@@ -401,18 +534,26 @@ function renderTileAudit(audit) {
   }
 }
 
+function sourceTagForEntry(entry) {
+  if (entry.filename && entry.className) return ` · ${entry.filename} (${entry.className})`;
+  if (entry.regionLabel) return ` · ${entry.regionLabel}`;
+  return "";
+}
+
 function renderInspector() {
   if (!currentResult || !baselineAudit) return;
   const model = buildInspectorModel(currentResult, state.selectedTest);
   const t = model.testIndex + 1;
   els.inspectorTitle.textContent =
     `Tile #${t} — the model copied train #${model.chosenIndex + 1}`;
-  drawCrop(els.testCanvas, model.testEntry.pixels);
-  drawCrop(els.trainCanvas, model.chosenEntry.pixels);
-  els.testCaption.textContent = `Tile #${t} · source #${model.testEntry.sourceId + 1} · true label ${model.testLabel}`;
+  drawCrop(els.testCanvas, model.testEntry.pixels, model.testEntry.rgb || null);
+  drawCrop(els.trainCanvas, model.chosenEntry.pixels, model.chosenEntry.rgb || null);
+  els.testCaption.textContent =
+    `Tile #${t} · source #${model.testEntry.sourceId + 1} · true label ${model.testLabel}${sourceTagForEntry(model.testEntry)}`;
   els.trainCaption.textContent =
     `Train #${model.chosenIndex + 1} · source #${model.chosenEntry.sourceId + 1} · label ${model.chosenLabel}` +
-    (model.chosenLabelFlipped ? " (flipped by you)" : "");
+    (model.chosenLabelFlipped ? " (flipped by you)" : "") +
+    sourceTagForEntry(model.chosenEntry);
   drawSourceStrip(els.sourceCanvas, experiment.sources, model);
 
   const histModel = histogramChartModel(model.testEntry.pixels, model.chosenEntry.pixels);
@@ -433,7 +574,7 @@ function renderInspector() {
     labelNodes.push(document.createTextNode(" "), el("span", "val-flipped", "(your flip)"));
   }
 
-  els.factList.replaceChildren(
+  const factNodes = [
     factRowNode("True label (scoring only)", `${model.testLabel}`),
     factRowNode("Model prediction", `${model.prediction}`),
     factRowNode(
@@ -454,7 +595,13 @@ function renderInspector() {
     model.designedEntry
       ? factRowNode("Did the model choose the designed pair?", model.designedIsChosen ? "Yes" : "No")
       : factRowNode("Did the model choose the designed pair?", "—"),
-  );
+  ];
+  if (model.testEntry.filename && model.testEntry.className) {
+    factNodes.push(
+      factRowNode("Test patch (provenance only)", `${model.testEntry.filename} · ${model.testEntry.className}`),
+    );
+  }
+  els.factList.replaceChildren(...factNodes);
 
   renderFlipArea(model);
   renderWhy();
@@ -605,7 +752,7 @@ function buildGrid(result, audit) {
     canvas.width = 10;
     canvas.height = 10;
     canvas.setAttribute("aria-hidden", "true");
-    drawCrop(canvas, entry.pixels);
+    drawCrop(canvas, entry.pixels, entry.rgb || null);
 
     const num = el("span", "tile-num", String(i + 1));
     num.setAttribute("aria-hidden", "true");
@@ -672,8 +819,14 @@ function renderRandomization() {
   latestRandResult = runLabelRandomization(baselineResult, baselineAudit, { rounds: 1000, startRound: 0 });
   const elapsedMs = Math.max(1, Math.round((typeof performance !== "undefined" ? performance.now() : Date.now()) - t0));
   drawRandomizationChart(els.randCanvas, latestRandResult);
+  const srcLabel =
+    state.mode === "satellite"
+      ? "Real Sentinel-2"
+      : state.mode === "custom"
+        ? "Custom image"
+        : `Seed ${latestRandResult.pixelSeed}`;
   els.randSummary.textContent =
-    `Seed ${latestRandResult.pixelSeed}, ${baselineResult.condition.label} (${latestRandResult.rounds.toLocaleString("en-US")} label rounds, ${elapsedMs} ms): ` +
+    `${srcLabel}, ${baselineResult.condition.label} (${latestRandResult.rounds.toLocaleString("en-US")} label rounds, ${elapsedMs} ms): ` +
     `baseline mean ${latestRandResult.origMeanPct}% (range ${latestRandResult.origMin}–${latestRandResult.origMax}/64, ${latestRandResult.origPerfectCount} perfect) vs ` +
     `same-source excluded mean ${latestRandResult.exclMeanPct}% (range ${latestRandResult.exclMin}–${latestRandResult.exclMax}/64, ${latestRandResult.exclPerfectCount} perfect).`;
 }
@@ -730,6 +883,8 @@ function renderAll() {
       ? baselineResult
       : experiment.run(state.conditionId, { flipTrainIndex: state.flipTrainIndex });
 
+  renderModeChrome();
+  renderRealVsSynth();
   renderChallenge();
   renderHero();
   renderAuditPanel(baselineAudit);
@@ -760,6 +915,35 @@ function renderAll() {
   renderInspector();
   renderRandomization();
   syncUrl();
+}
+
+function switchMode(nextMode) {
+  if (nextMode !== "synthetic" && nextMode !== "satellite" && nextMode !== "custom") return;
+  state.mode = nextMode;
+  clearFlipState();
+  clearSeedError();
+  if (nextMode === "synthetic") {
+    const checked = validateSeedInput(els.seedInput.value);
+    experiment = createExperiment({ pixelSeed: checked.ok ? checked.value : 1, labelRound: 0 });
+    els.seedInput.value = String(experiment.pixelSeed);
+  } else if (nextMode === "satellite") {
+    experiment = createRealSatelliteExperiment({ labelSeed: 1, labelRound: 0 });
+  } else if (nextMode === "custom") {
+    if (customSources) {
+      experiment = createExperimentFromPixels({
+        sourcesPixels: customSources,
+        pixelSeed: 1,
+        labelRound: 0,
+        datasetId: "custom",
+      });
+    } else {
+      // Keep the UI populated cleanly while prompting the user for an image.
+      renderModeChrome();
+      syncUrl();
+      return;
+    }
+  }
+  renderAll();
 }
 
 function selectTest(index, { focus = false } = {}) {
@@ -795,6 +979,7 @@ function setCondition(conditionId) {
 }
 
 function applySeedValue(value) {
+  if (state.mode !== "synthetic") return;
   experiment = createExperiment({ pixelSeed: value, labelRound: 0 });
   clearFlipState({ reason: "changing pixel seed" });
   els.seedInput.value = String(value);
@@ -803,6 +988,7 @@ function applySeedValue(value) {
 }
 
 function loadExperiment({
+  mode = "synthetic",
   pixelSeed = 1,
   labelRound = 0,
   conditionId = "overlap80",
@@ -810,7 +996,11 @@ function loadExperiment({
   flipTrainIndex = null,
   view = state.gridView,
 } = {}) {
-  experiment = createExperiment({ pixelSeed, labelRound });
+  state.mode = mode === "satellite" ? "satellite" : "synthetic";
+  experiment =
+    state.mode === "satellite"
+      ? createRealSatelliteExperiment({ labelSeed: 1, labelRound })
+      : createExperiment({ pixelSeed, labelRound });
   state.conditionId = conditionId;
   state.selectedTest = selectedTest;
   state.gridView = view === "attribution" ? "attribution" : "accuracy";
@@ -820,17 +1010,21 @@ function loadExperiment({
     state.flipTrainIndex = trial.trainIndex;
     state.flipOutcome = trial;
   }
-  els.seedInput.value = String(experiment.pixelSeed);
+  els.seedInput.value = String(state.mode === "synthetic" ? experiment.pixelSeed : 1);
   clearSeedError();
 }
 
 function applyPreset(preset) {
   let flipTrainIndex = preset.flipTrainIndex ?? null;
   if (preset.flipUnused) {
-    const tempExp = createExperiment({ pixelSeed: preset.pixelSeed, labelRound: preset.labelRound });
+    const tempExp =
+      state.mode === "satellite"
+        ? createRealSatelliteExperiment({ labelSeed: 1, labelRound: preset.labelRound })
+        : createExperiment({ pixelSeed: preset.pixelSeed, labelRound: preset.labelRound });
     flipTrainIndex = pickUnusedTrainRow(tempExp.run(preset.conditionId));
   }
   loadExperiment({
+    mode: state.mode === "satellite" ? "satellite" : "synthetic",
     pixelSeed: preset.pixelSeed,
     labelRound: preset.labelRound,
     conditionId: preset.conditionId,
@@ -844,7 +1038,8 @@ function applyPreset(preset) {
 function syncUrl() {
   if (typeof window === "undefined" || !window.history || !window.location) return;
   const query = buildQuery({
-    pixelSeed: experiment.pixelSeed,
+    mode: state.mode,
+    pixelSeed: state.mode === "synthetic" ? experiment.pixelSeed : 1,
     labelRound: experiment.labelRound,
     conditionId: state.conditionId,
     selectedTest: state.selectedTest,
@@ -879,6 +1074,75 @@ function renderImportStatus(badgeClass, badgeText, nodes) {
   const badge = el("span", badgeClass, badgeText);
   els.importResult.replaceChildren(badge, document.createTextNode(" "), ...nodes);
 }
+
+// ---- Mode switcher & Your Own Image upload -------------------------------
+els.labModeTabs.querySelectorAll("button").forEach((btn) => {
+  btn.addEventListener("click", () => switchMode(btn.dataset.mode));
+});
+
+async function handleCustomImageFile(file) {
+  if (!file) return;
+  if (!/^image\/(png|jpeg|webp)$/i.test(file.type)) {
+    els.customImageStatus.textContent = "Unsupported file type. Use PNG, JPG or WebP.";
+    return;
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((resolve, reject) => {
+      const node = new Image();
+      node.onload = () => resolve(node);
+      node.onerror = () => reject(new Error("Could not decode image."));
+      node.src = url;
+    });
+    const maxDim = 960;
+    const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable.");
+    ctx.drawImage(img, 0, 0, w, h);
+    const rgba = ctx.getImageData(0, 0, w, h).data;
+    customSources = sliceSingleImageIntoSources(rgba, w, h);
+    customImageName = file.name;
+    state.mode = "custom";
+    experiment = createExperimentFromPixels({
+      sourcesPixels: customSources,
+      pixelSeed: 1,
+      labelRound: 0,
+      datasetId: "custom",
+    });
+    clearFlipState();
+    els.customImageStatus.textContent = `Loaded "${file.name}" (${img.width}×${img.height} px → 192 regional strips).`;
+    renderAll();
+  } catch (err) {
+    els.customImageStatus.textContent = `Image error: ${err.message}`;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+els.customImageBtn.addEventListener("click", () => els.customImageInput.click());
+els.customImageInput.addEventListener("change", () => {
+  const file = els.customImageInput.files && els.customImageInput.files[0];
+  els.customImageInput.value = "";
+  if (file) handleCustomImageFile(file);
+});
+els.customImageDropZone.addEventListener("dragover", (e) => {
+  e.preventDefault();
+  els.customImageDropZone.classList.add("dragover");
+});
+els.customImageDropZone.addEventListener("dragleave", () => {
+  els.customImageDropZone.classList.remove("dragover");
+});
+els.customImageDropZone.addEventListener("drop", (e) => {
+  e.preventDefault();
+  els.customImageDropZone.classList.remove("dragover");
+  const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (file) handleCustomImageFile(file);
+});
 
 // ---- Blind Leakage Challenge ---------------------------------------------
 function setChallengeChoice(choice) {
@@ -953,6 +1217,7 @@ function showSeedError(message) {
 
 els.seedForm.addEventListener("submit", (event) => {
   event.preventDefault();
+  if (state.mode !== "synthetic") return;
   const checked = validateSeedInput(els.seedInput.value);
   if (!checked.ok) {
     showSeedError(checked.message);
@@ -964,6 +1229,7 @@ els.seedForm.addEventListener("submit", (event) => {
 els.seedInput.addEventListener("input", clearSeedError);
 
 els.seedInput.addEventListener("change", () => {
+  if (state.mode !== "synthetic") return;
   const checked = validateSeedInput(els.seedInput.value);
   if (!checked.ok) {
     showSeedError(checked.message);
@@ -978,6 +1244,7 @@ els.seedInput.addEventListener("change", () => {
 });
 
 els.randomSeedBtn.addEventListener("click", () => {
+  if (state.mode !== "synthetic") return;
   const value = new Uint32Array(1);
   crypto.getRandomValues(value);
   els.seedInput.value = String(value[0]);
@@ -985,15 +1252,17 @@ els.randomSeedBtn.addEventListener("click", () => {
 });
 
 els.redrawBtn.addEventListener("click", () => {
-  const checked = validateSeedInput(els.seedInput.value);
-  if (!checked.ok) {
-    showSeedError(checked.message);
-    els.seedInput.focus();
-    return;
-  }
-  if (checked.value !== experiment.pixelSeed) {
-    applySeedValue(checked.value);
-    return;
+  if (state.mode === "synthetic") {
+    const checked = validateSeedInput(els.seedInput.value);
+    if (!checked.ok) {
+      showSeedError(checked.message);
+      els.seedInput.focus();
+      return;
+    }
+    if (checked.value !== experiment.pixelSeed) {
+      applySeedValue(checked.value);
+      return;
+    }
   }
   if (experiment.labelRound >= 100000) {
     showSeedError("Label round limit reached for this seed. Apply a new pixel seed to continue.");
@@ -1186,7 +1455,7 @@ function startBatchRun(seedCount = 100) {
   els.batchProgress.value = 0;
 
   const labelRound = experiment.labelRound;
-  els.batchStatus.textContent = `Starting ${seedCount} experiments (label round ${labelRound + 1})...`;
+  els.batchStatus.textContent = `Starting ${seedCount} synthetic experiments (label round ${labelRound + 1})...`;
 
   if (typeof Worker === "function") {
     try {
@@ -1238,16 +1507,11 @@ els.cancelBatchBtn.addEventListener("click", () => {
 
 els.exportCsvBtn.addEventListener("click", () => {
   if (batchRows.length === 0) return;
-  const csv = formatAuditCsv(batchRows);
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = `pixel-alibi-audit-${Math.floor(batchRows.length / CONDITIONS.length)}seeds.csv`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(
+    formatAuditCsv(batchRows),
+    "text/csv;charset=utf-8",
+    `pixel-alibi-audit-${Math.floor(batchRows.length / CONDITIONS.length)}seeds.csv`,
+  );
 });
 
 // ---- Export / verify / tamper demo / share link --------------------------
@@ -1261,25 +1525,19 @@ function currentEvidenceObject() {
 }
 
 els.exportBtn.addEventListener("click", () => {
-  if (!currentResult) return;
+  if (!currentResult || state.mode !== "synthetic") return;
   const evidence = currentEvidenceObject();
-  const text = JSON.stringify(evidence, null, 2);
-  const blob = new Blob([text], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download =
+  downloadBlob(
+    JSON.stringify(evidence, null, 2),
+    "application/json",
     `pixel-alibi-v2-seed${evidence.pixelSeed}-round${evidence.labelRound + 1}-${evidence.conditionId}` +
-    (evidence.flippedTrainIndex !== null ? `-flip${evidence.flippedTrainIndex + 1}` : "") +
-    ".json";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+      (evidence.flippedTrainIndex !== null ? `-flip${evidence.flippedTrainIndex + 1}` : "") +
+      ".json",
+  );
 });
 
 els.tamperDemoBtn.addEventListener("click", () => {
-  if (!currentResult) return;
+  if (!currentResult || state.mode !== "synthetic") return;
   const tampered = JSON.parse(JSON.stringify(currentEvidenceObject()));
   let description;
   if (tampered.schemaVersion === EVIDENCE_V2_SCHEMA_VERSION && tampered.audit !== null) {
@@ -1361,6 +1619,7 @@ els.importInput.addEventListener("change", async () => {
   loadBtn.type = "button";
   loadBtn.addEventListener("click", () => {
     loadExperiment({
+      mode: "synthetic",
       pixelSeed: evidence.pixelSeed,
       labelRound: evidence.labelRound,
       conditionId: evidence.conditionId,
@@ -1388,7 +1647,7 @@ els.importInput.addEventListener("change", async () => {
   ]);
 });
 
-// ---- Custom split auditor ------------------------------------------------
+// ---- Custom split auditor & dual-strategy Leakage Repair -----------------
 function clearSplitAuditError() {
   els.splitAuditError.hidden = true;
   els.splitAuditError.textContent = "";
@@ -1398,9 +1657,14 @@ function showSplitAuditError(message) {
   els.splitAuditError.textContent = message;
   els.splitAuditError.hidden = false;
   els.splitAuditMetrics.replaceChildren();
+  els.splitSourceBreakdown.replaceChildren();
   els.splitAuditPairs.replaceChildren();
-  latestCustomSplitRecords = null;
+  els.splitRepairPanel.hidden = true;
+  els.splitRepairCards.replaceChildren();
+  latestRepair = null;
+  els.applyGroupSplitBtn.disabled = true;
   els.downloadGroupSplitBtn.disabled = true;
+  els.downloadLockedDropBtn.disabled = true;
 }
 
 function runCustomSplitAudit() {
@@ -1413,16 +1677,16 @@ function runCustomSplitAudit() {
     return;
   }
 
-  let report;
+  let repair;
   try {
-    report = auditCustomSplit(records);
+    repair = repairCustomSplit(records);
   } catch (err) {
     showSplitAuditError(`Field "${err.field ?? "split"}": ${err.message}`);
     return;
   }
 
-  latestCustomSplitRecords = records;
-  els.downloadGroupSplitBtn.disabled = report.uniqueSources < 2;
+  const report = repair.before;
+  latestRepair = repair;
 
   const metricCard = (label, value) => {
     const card = el("div", "split-metric");
@@ -1436,6 +1700,15 @@ function runCustomSplitAudit() {
     metricCard("Max overlap", `${report.maxOverlapPct}%`),
   );
 
+  // Source-level visualization chips (leaking sources highlighted first).
+  const chips = repair.sourceBreakdown.slice(0, 24).map((g) => {
+    const text = g.isShared
+      ? `${g.sourceId}: ${g.trainCount} train / ${g.testCount} test${g.maxOverlapPct > 0 ? ` · ${g.maxOverlapPct}% overlap` : " · shared"}`
+      : `${g.sourceId}: ${g.trainCount > 0 ? `${g.trainCount} train` : `${g.testCount} test`}`;
+    return el("span", g.isShared ? "source-chip source-chip-leaky" : "source-chip", text);
+  });
+  els.splitSourceBreakdown.replaceChildren(...chips);
+
   if (report.overlappingPairs.length === 0) {
     els.splitAuditPairs.replaceChildren(
       el(
@@ -1446,30 +1719,72 @@ function runCustomSplitAudit() {
           : `No overlapping pixels, though ${report.sharedSourceTestCount} test sample(s) share a source_id with training (${report.sharedSourceIds.join(", ")}).`,
       ),
     );
-    return;
+  } else {
+    const table = el("table", "live-table");
+    const thead = el("thead");
+    const hr = el("tr");
+    for (const h of ["Source", "Test sample", "Train sample", "Shared pixels", "Overlap (%)"]) {
+      hr.append(el("th", "", h));
+    }
+    thead.append(hr);
+    const tbody = el("tbody");
+    for (const p of report.overlappingPairs.slice(0, 20)) {
+      const tr = el("tr");
+      tr.append(
+        el("td", "", p.sourceId),
+        el("td", "", p.testSampleId),
+        el("td", "", p.trainSampleId),
+        el("td", "", `${p.sharedPixels} / ${p.testArea}`),
+        el("td", "", `${p.overlapPct}%`),
+      );
+      tbody.append(tr);
+    }
+    table.append(thead, tbody);
+    els.splitAuditPairs.replaceChildren(table);
   }
 
-  const table = el("table", "live-table");
-  const thead = el("thead");
-  const hr = el("tr");
-  for (const h of ["Source", "Test sample", "Train sample", "Shared pixels", "Overlap (%)"]) {
-    hr.append(el("th", "", h));
-  }
-  thead.append(hr);
-  const tbody = el("tbody");
-  for (const p of report.overlappingPairs.slice(0, 20)) {
-    const tr = el("tr");
-    tr.append(
-      el("td", "", p.sourceId),
-      el("td", "", p.testSampleId),
-      el("td", "", p.trainSampleId),
-      el("td", "", `${p.sharedPixels} / ${p.testArea}`),
-      el("td", "", `${p.overlapPct}%`),
+  // Verified Before vs After Leakage Repair cards.
+  const gs = repair.groupSplit;
+  const ld = repair.lockedTestDrop;
+  const cardA = el("div", "repair-card");
+  if (gs.feasible) {
+    cardA.append(
+      el("strong", "", "Strategy A — Minimal-Movement Group Split (0% loss)"),
+      el(
+        "span",
+        "",
+        `Moved: ${gs.movedCount} row(s) · Kept in place: ${gs.keptInPlaceCount} · Retention: ${gs.retentionPct}% · Re-audited leakage: ${gs.report.sharedSourceTestCount} shared sources, ${gs.report.overlappingTestCount} overlaps (test count: ${report.testCount} → ${gs.report.testCount}).`,
+      ),
     );
-    tbody.append(tr);
+  } else {
+    cardA.append(
+      el("strong", "", "Strategy A — Minimal-Movement Group Split"),
+      el("span", "", gs.reason),
+    );
   }
-  table.append(thead, tbody);
-  els.splitAuditPairs.replaceChildren(table);
+
+  const cardB = el("div", "repair-card");
+  if (ld.feasible) {
+    cardB.append(
+      el("strong", "", "Strategy B — Locked-Test Minimal Drop (0 test rows moved)"),
+      el(
+        "span",
+        "",
+        `Dropped: ${ld.droppedCount} leaking train row(s) · Retention: ${ld.retentionPct}% · Re-audited leakage: ${ld.report.sharedSourceTestCount} shared sources, ${ld.report.overlappingTestCount} overlaps (test locked at ${ld.report.testCount}).`,
+      ),
+    );
+  } else {
+    cardB.append(
+      el("strong", "", "Strategy B — Locked-Test Minimal Drop"),
+      el("span", "", ld.reason),
+    );
+  }
+
+  els.splitRepairCards.replaceChildren(cardA, cardB);
+  els.splitRepairPanel.hidden = false;
+  els.applyGroupSplitBtn.disabled = !gs.feasible;
+  els.downloadGroupSplitBtn.disabled = !gs.feasible;
+  els.downloadLockedDropBtn.disabled = !ld.feasible;
 }
 
 els.loadLeakySplitBtn.addEventListener("click", () => {
@@ -1502,30 +1817,34 @@ els.splitAuditFile.addEventListener("change", async () => {
   runCustomSplitAudit();
 });
 
-els.downloadGroupSplitBtn.addEventListener("click", () => {
-  if (!latestCustomSplitRecords) return;
-  let grouped;
-  try {
-    grouped = suggestGroupSplit(latestCustomSplitRecords);
-  } catch (err) {
-    showSplitAuditError(`Field "${err.field ?? "source_id"}": ${err.message}`);
-    return;
-  }
-  const csv = formatSplitCsv(grouped);
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "pixel-alibi-group-split.csv";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+els.applyGroupSplitBtn.addEventListener("click", () => {
+  if (!latestRepair || !latestRepair.groupSplit.feasible) return;
+  els.splitAuditInput.value = formatSplitCsv(latestRepair.groupSplit.records).trim();
+  runCustomSplitAudit();
 });
 
-// Open the experiment described by the URL (if any) instead of always seed 1.
+els.downloadGroupSplitBtn.addEventListener("click", () => {
+  if (!latestRepair || !latestRepair.groupSplit.feasible) return;
+  downloadBlob(
+    formatSplitCsv(latestRepair.groupSplit.records),
+    "text/csv;charset=utf-8",
+    "pixel-alibi-group-split.csv",
+  );
+});
+
+els.downloadLockedDropBtn.addEventListener("click", () => {
+  if (!latestRepair || !latestRepair.lockedTestDrop.feasible) return;
+  downloadBlob(
+    formatSplitCsv(latestRepair.lockedTestDrop.records),
+    "text/csv;charset=utf-8",
+    "pixel-alibi-locked-test-clean.csv",
+  );
+});
+
+// Open the experiment described by the URL (if any) instead of always synthetic seed 1.
 const initial = parseQuery(window.location.search);
 loadExperiment({
+  mode: initial.mode ?? "synthetic",
   pixelSeed: initial.seed ?? 1,
   labelRound: initial.labelRound ?? 0,
   conditionId: initial.conditionId ?? "overlap80",
