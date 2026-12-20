@@ -38,10 +38,14 @@ for (const file of files) {
   const outcome = replayEvidence(evidence);
   if (outcome.ok) {
     const s = outcome.summary;
+    const auditNote = s.auditSummary
+      ? `, audit: ${s.auditSummary.baselineCorrect}→${s.auditSummary.excludedCorrect}/${s.total} excluded ` +
+        `(placebo ${s.auditSummary.placeboCorrect}/${s.total}, ${s.auditSummary.changedCount} changed)`
+      : "";
     console.log(
       `PASS ${file} — seed ${s.pixelSeed}, label round ${s.labelRound + 1}, ${s.conditionId}` +
         `${s.flippedTrainIndex === null ? "" : `, flipped train #${s.flippedTrainIndex + 1}`}: ` +
-        `${s.correctCount}/${s.total} correct, ${s.sameSourceCount}/${s.total} same-source neighbours`,
+        `${s.correctCount}/${s.total} correct, ${s.sameSourceCount}/${s.total} same-source neighbours${auditNote}`,
     );
   } else {
     allOk = false;

@@ -3,19 +3,29 @@
 // stored score — it regenerates the sources, rebuilds the split, re-predicts
 // and compares every field, reporting the first mismatch it finds.
 //
+// Schema v1 preserves the original baseline/flip format.
+// Schema v2 adds the optional `audit` record for clean baselines (same-source
+// exclusion vs deterministic placebo exclusion + per-tile attribution).
+//
 // A matching fingerprint + replay proves internal consistency only. It does
 // not prove who produced the file.
 
 import { labelSeedFor } from "./generate.mjs";
 import { conditionById, TEST_COUNT, TRAIN_COUNT } from "./split.mjs";
 import { createExperiment } from "./experiment.mjs";
+import { AUDIT_PROTOCOL_VERSION, ATTRIBUTION_CLASSES, runLeakageAudit } from "./audit.mjs";
 
 export const EVIDENCE_SCHEMA_VERSION = 1;
+export const EVIDENCE_V2_SCHEMA_VERSION = 2;
+export const SUPPORTED_SCHEMA_VERSIONS = Object.freeze([
+  EVIDENCE_SCHEMA_VERSION,
+  EVIDENCE_V2_SCHEMA_VERSION,
+]);
 export const GENERATOR_VERSION = "1.0.0";
 export const DEFAULT_MAX_BYTES = 2000000;
 
-// Exact key sets accepted by the schema. Anything else is rejected by name.
-const TOP_LEVEL_KEYS = Object.freeze([
+// Exact key sets accepted by each schema. Anything else is rejected by name.
+const TOP_LEVEL_KEYS_V1 = Object.freeze([
   "schemaVersion",
   "generatorVersion",
   "pixelSeed",
@@ -33,6 +43,23 @@ const TOP_LEVEL_KEYS = Object.freeze([
   "forecast",
   "actualChanged",
   "fingerprint",
+]);
+const TOP_LEVEL_KEYS_V2 = Object.freeze([...TOP_LEVEL_KEYS_V1, "audit"]);
+const AUDIT_KEYS = Object.freeze([
+  "protocolVersion",
+  "baselineCorrect",
+  "excludedCorrect",
+  "placeboCorrect",
+  "changedCount",
+  "placeboChangedCount",
+  "excludedIndices",
+  "excludedNeighbours",
+  "excludedDistances",
+  "excludedPredictions",
+  "placeboIndices",
+  "placeboNeighbours",
+  "placeboPredictions",
+  "attributions",
 ]);
 const ENTRY_KEYS = Object.freeze(["index", "sourceId", "rect", "label"]);
 const RECT_KEYS = Object.freeze(["x", "y", "w", "h"]);
@@ -72,14 +99,54 @@ function entryRecord(e) {
   };
 }
 
+/** Serialize a runLeakageAudit result into the strict schema-v2 audit block. */
+export function serializeAudit(audit) {
+  return {
+    protocolVersion: audit.protocolVersion,
+    baselineCorrect: audit.baselineCorrect,
+    excludedCorrect: audit.excludedCorrect,
+    placeboCorrect: audit.placeboCorrect,
+    changedCount: audit.changedCount,
+    placeboChangedCount: audit.placeboChangedCount,
+    excludedIndices: audit.rows.map((r) => r.excludedIndex),
+    excludedNeighbours: audit.rows.map((r) => r.excludedNeighbour),
+    excludedDistances: audit.rows.map((r) => r.excludedDistance),
+    excludedPredictions: audit.rows.map((r) => r.excludedPrediction),
+    placeboIndices: audit.rows.map((r) => r.placeboIndex),
+    placeboNeighbours: audit.rows.map((r) => r.placeboNeighbour),
+    placeboPredictions: audit.rows.map((r) => r.placeboPrediction),
+    attributions: audit.rows.map((r) => r.attribution),
+  };
+}
+
 /**
  * Build the evidence object for a finished run.
  * Training labels recorded are the pre-flip labels; when a flip was applied
  * it is recorded separately as `flippedTrainIndex`.
+ * Passing `audit` (or `schemaVersion: 2`) emits schema v2. Omitting both keeps
+ * exact schema v1 output for backward compatibility.
  */
-export function buildEvidence(experiment, result, { forecast = null, actualChanged = null } = {}) {
+export function buildEvidence(
+  experiment,
+  result,
+  { forecast = null, actualChanged = null, audit = null, schemaVersion = null } = {},
+) {
+  const version = schemaVersion ?? (audit ? EVIDENCE_V2_SCHEMA_VERSION : EVIDENCE_SCHEMA_VERSION);
+  if (!SUPPORTED_SCHEMA_VERSIONS.includes(version)) {
+    throw new EvidenceError(
+      "schemaVersion",
+      `unsupported schemaVersion: ${JSON.stringify(version)} (expected 1 or 2)`,
+    );
+  }
+  if (version === EVIDENCE_SCHEMA_VERSION && audit !== null) {
+    throw new EvidenceError("audit", "audit requires schemaVersion 2");
+  }
+  if (result.flipTrainIndex !== null && audit !== null) {
+    throw new EvidenceError("audit", "audit cannot be attached to a flipped run");
+  }
+
   const payload = {
-    schemaVersion: EVIDENCE_SCHEMA_VERSION,
+    schemaVersion: version,
     generatorVersion: GENERATOR_VERSION,
     pixelSeed: result.pixelSeed,
     labelRound: result.labelRound,
@@ -96,6 +163,10 @@ export function buildEvidence(experiment, result, { forecast = null, actualChang
     forecast: forecast ? [...forecast] : null,
     actualChanged: actualChanged ? [...actualChanged] : null,
   };
+  if (version === EVIDENCE_V2_SCHEMA_VERSION) {
+    payload.audit =
+      result.flipTrainIndex === null ? serializeAudit(audit ?? runLeakageAudit(result)) : null;
+  }
   return Object.freeze({ ...payload, fingerprint: fnv1aHex(stableStringify(payload)) });
 }
 
@@ -144,15 +215,72 @@ function checkNumberArray(value, field, expectedLength, max) {
   value.forEach((v, i) => checkInt(v, `${field}[${i}]`, 0, max));
 }
 
+function checkNullableNumberArray(value, field, expectedLength, max) {
+  if (!Array.isArray(value) || value.length !== expectedLength) {
+    fail(field, `${field} must be an array of ${expectedLength} entries`);
+  }
+  value.forEach((v, i) => {
+    if (v === null) return;
+    checkInt(v, `${field}[${i}]`, 0, max);
+  });
+}
+
+function checkAttributionArray(value, field, expectedLength) {
+  if (!Array.isArray(value) || value.length !== expectedLength) {
+    fail(field, `${field} must be an array of ${expectedLength} attribution classes`);
+  }
+  value.forEach((v, i) => {
+    if (typeof v !== "string" || !ATTRIBUTION_CLASSES.includes(v)) {
+      fail(`${field}[${i}]`, `${field}[${i}] must be one of: ${ATTRIBUTION_CLASSES.join(", ")}`);
+    }
+  });
+}
+
+function validateAudit(audit, flippedTrainIndex) {
+  if (flippedTrainIndex !== null) {
+    if (audit !== null) fail("audit", "audit must be null when a training label was flipped");
+    return;
+  }
+  if (audit == null || typeof audit !== "object" || Array.isArray(audit)) {
+    fail("audit", "audit must be an object for a clean baseline in schema v2");
+  }
+  rejectUnknownKeys(audit, AUDIT_KEYS, "audit");
+  if (audit.protocolVersion !== AUDIT_PROTOCOL_VERSION) {
+    fail(
+      "audit.protocolVersion",
+      `unsupported audit.protocolVersion: ${JSON.stringify(audit.protocolVersion)} (expected ${AUDIT_PROTOCOL_VERSION})`,
+    );
+  }
+  checkInt(audit.baselineCorrect, "audit.baselineCorrect", 0, TEST_COUNT);
+  checkInt(audit.excludedCorrect, "audit.excludedCorrect", 0, TEST_COUNT);
+  checkInt(audit.placeboCorrect, "audit.placeboCorrect", 0, TEST_COUNT);
+  checkInt(audit.changedCount, "audit.changedCount", 0, TEST_COUNT);
+  checkInt(audit.placeboChangedCount, "audit.placeboChangedCount", 0, TEST_COUNT);
+  checkNullableNumberArray(audit.excludedIndices, "audit.excludedIndices", TEST_COUNT, TRAIN_COUNT - 1);
+  checkNumberArray(audit.excludedNeighbours, "audit.excludedNeighbours", TEST_COUNT, TRAIN_COUNT - 1);
+  checkNumberArray(audit.excludedDistances, "audit.excludedDistances", TEST_COUNT, 1000000);
+  checkNumberArray(audit.excludedPredictions, "audit.excludedPredictions", TEST_COUNT, 1);
+  checkNumberArray(audit.placeboIndices, "audit.placeboIndices", TEST_COUNT, TRAIN_COUNT - 1);
+  checkNumberArray(audit.placeboNeighbours, "audit.placeboNeighbours", TEST_COUNT, TRAIN_COUNT - 1);
+  checkNumberArray(audit.placeboPredictions, "audit.placeboPredictions", TEST_COUNT, 1);
+  checkAttributionArray(audit.attributions, "audit.attributions", TEST_COUNT);
+}
+
 /** Structural validation. Throws EvidenceError naming the offending field. */
 export function validateEvidence(ev) {
   if (ev == null || typeof ev !== "object" || Array.isArray(ev)) {
     fail("evidence", "evidence must be a JSON object");
   }
-  rejectUnknownKeys(ev, TOP_LEVEL_KEYS, "");
-  if (ev.schemaVersion !== EVIDENCE_SCHEMA_VERSION) {
-    fail("schemaVersion", `unsupported schemaVersion: ${JSON.stringify(ev.schemaVersion)} (expected ${EVIDENCE_SCHEMA_VERSION})`);
+  if (!SUPPORTED_SCHEMA_VERSIONS.includes(ev.schemaVersion)) {
+    fail(
+      "schemaVersion",
+      `unsupported schemaVersion: ${JSON.stringify(ev.schemaVersion)} (expected 1 or 2)`,
+    );
   }
+  const allowedKeys =
+    ev.schemaVersion === EVIDENCE_V2_SCHEMA_VERSION ? TOP_LEVEL_KEYS_V2 : TOP_LEVEL_KEYS_V1;
+  rejectUnknownKeys(ev, allowedKeys, "");
+
   if (ev.generatorVersion !== GENERATOR_VERSION) {
     fail(
       "generatorVersion",
@@ -194,6 +322,12 @@ export function validateEvidence(ev) {
   }
   if ((hasForecast || hasActual) && ev.flippedTrainIndex === null) {
     fail("forecast", "forecast/actualChanged present but no label was flipped");
+  }
+  if (ev.schemaVersion === EVIDENCE_V2_SCHEMA_VERSION) {
+    if (!Object.prototype.hasOwnProperty.call(ev, "audit")) {
+      fail("audit", "audit must be present in schemaVersion 2 (an object for clean baselines, or null when flipped)");
+    }
+    validateAudit(ev.audit, ev.flippedTrainIndex);
   }
   return ev;
 }
@@ -295,6 +429,49 @@ export function replayEvidence(ev) {
     }
   }
 
+  let auditSummary = null;
+  if (ev.schemaVersion === EVIDENCE_V2_SCHEMA_VERSION && ev.audit !== null) {
+    const recomputedAudit = serializeAudit(runLeakageAudit(result));
+    const scalarFields = [
+      "protocolVersion",
+      "baselineCorrect",
+      "excludedCorrect",
+      "placeboCorrect",
+      "changedCount",
+      "placeboChangedCount",
+    ];
+    for (const key of scalarFields) {
+      if (ev.audit[key] !== recomputedAudit[key]) {
+        return {
+          ok: false,
+          field: `audit.${key}`,
+          stored: ev.audit[key],
+          recomputed: recomputedAudit[key],
+        };
+      }
+    }
+    const arrayFields = [
+      "excludedIndices",
+      "excludedNeighbours",
+      "excludedDistances",
+      "excludedPredictions",
+      "placeboIndices",
+      "placeboNeighbours",
+      "placeboPredictions",
+      "attributions",
+    ];
+    for (const key of arrayFields) {
+      const problem = firstArrayMismatch(ev.audit[key], recomputedAudit[key], `audit.${key}`);
+      if (problem) return problem;
+    }
+    auditSummary = {
+      baselineCorrect: recomputedAudit.baselineCorrect,
+      excludedCorrect: recomputedAudit.excludedCorrect,
+      placeboCorrect: recomputedAudit.placeboCorrect,
+      changedCount: recomputedAudit.changedCount,
+    };
+  }
+
   const recomputedFingerprint = fingerprintOf(ev);
   if (recomputedFingerprint !== ev.fingerprint) {
     return {
@@ -306,16 +483,17 @@ export function replayEvidence(ev) {
     };
   }
 
-  return {
-    ok: true,
-    summary: {
-      pixelSeed: ev.pixelSeed,
-      labelRound: ev.labelRound,
-      conditionId: ev.conditionId,
-      flippedTrainIndex: ev.flippedTrainIndex,
-      correctCount: result.correctCount,
-      sameSourceCount: result.sameSourceCount,
-      total: TEST_COUNT,
-    },
+  const summary = {
+    schemaVersion: ev.schemaVersion,
+    pixelSeed: ev.pixelSeed,
+    labelRound: ev.labelRound,
+    conditionId: ev.conditionId,
+    flippedTrainIndex: ev.flippedTrainIndex,
+    correctCount: result.correctCount,
+    sameSourceCount: result.sameSourceCount,
+    total: TEST_COUNT,
   };
+  if (auditSummary) summary.auditSummary = auditSummary;
+
+  return { ok: true, summary };
 }
