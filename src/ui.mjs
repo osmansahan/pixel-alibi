@@ -22,23 +22,95 @@ export function normalizeStage(stage) {
   return "experiment";
 }
 
+function pluralCount(count, singular, plural = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function hasDisjointSources(baselineResult, audit) {
+  if (Array.isArray(audit.rows) && audit.rows.length > 0) {
+    if (audit.rows.every((row) => row.excludedIndex === null)) return true;
+    if (audit.rows.some((row) => row.excludedIndex !== null && row.excludedIndex !== undefined)) {
+      return false;
+    }
+  }
+  if (baselineResult.conditionId === "unseen" || audit.conditionId === "unseen") {
+    return true;
+  }
+  if (Array.isArray(baselineResult.train) && Array.isArray(baselineResult.test)) {
+    const trainSources = new Set(baselineResult.train.map((row) => row.sourceId));
+    return !baselineResult.test.some((row) => trainSources.has(row.sourceId));
+  }
+  return false;
+}
+
+function countNeighbourChanges(baselineResult, audit, predictionChangedCount) {
+  if (Array.isArray(audit.rows)) {
+    let count = 0;
+    for (const row of audit.rows) {
+      if (row.originalNeighbour !== row.excludedNeighbour) count += 1;
+    }
+    return count;
+  }
+  if (Number.isInteger(audit.neighbourChangedCount)) {
+    return audit.neighbourChangedCount;
+  }
+  if (Number.isInteger(baselineResult.sameSourceCount)) {
+    return Math.max(baselineResult.sameSourceCount, predictionChangedCount);
+  }
+  return predictionChangedCount;
+}
+
 export function describeExclusionOutcome(baselineResult, audit) {
   if (!baselineResult || !audit) return "";
-  const total = audit.total || 64;
+  const total =
+    Number.isInteger(audit.total) && audit.total > 0
+      ? audit.total
+      : Array.isArray(audit.rows) && audit.rows.length > 0
+        ? audit.rows.length
+        : 64;
+  const predictionChangedCount = Number.isInteger(audit.changedCount) ? audit.changedCount : 0;
+  const neighbourChangedCount = countNeighbourChanges(baselineResult, audit, predictionChangedCount);
+  const sourcesDisjoint = hasDisjointSources(baselineResult, audit);
   const diffCorrect = audit.excludedCorrect - audit.baselineCorrect;
-  const absPP = Math.abs(Math.round((diffCorrect / total) * 10000) / 100).toFixed(2);
-  if (baselineResult.sameSourceCount === 0) {
-    return "Training and test sources are disjoint — removing same-source rows changes 0 predictions.";
+  const basePct = formatPercent(audit.baselineCorrect, total);
+  const exclPct = formatPercent(audit.excludedCorrect, total);
+
+  if (sourcesDisjoint && neighbourChangedCount === 0 && predictionChangedCount === 0 && diffCorrect === 0) {
+    return `Training and test sources are disjoint — 0 nearest neighbours and 0 predictions changed. Accuracy stayed at ${basePct}.`;
   }
-  if (diffCorrect < 0) {
-    return `${audit.changedCount} prediction${audit.changedCount === 1 ? "" : "s"} changed (−${absPP} pp). The classifier recognised the source image; once that shortcut was removed, accuracy fell closer to chance.`;
+
+  if (neighbourChangedCount === 0 && predictionChangedCount === 0 && diffCorrect === 0) {
+    return `No nearest neighbour changed after exclusion, so all predictions remained the same. Accuracy stayed at ${basePct}.`;
   }
+
+  if (predictionChangedCount === 0 && diffCorrect === 0) {
+    return `${pluralCount(neighbourChangedCount, "nearest neighbour")} changed, but all predicted labels remained the same. Accuracy stayed at ${basePct}.`;
+  }
+
+  const observation = `${pluralCount(neighbourChangedCount, "nearest neighbour")} changed, resulting in ${pluralCount(predictionChangedCount, "different prediction")}.`;
+
   if (diffCorrect === 0) {
-    return audit.changedCount === 0
-      ? "Accuracy did not move in this round — no nearest neighbour changed after exclusion."
-      : `${audit.changedCount} prediction${audit.changedCount === 1 ? "" : "s"} changed, but accuracy stayed equal (${audit.baselineCorrect} / ${total}) in this single coin-flip round.`;
+    return `${observation} Accuracy stayed equal at ${basePct} (${audit.baselineCorrect} / ${total}).`;
   }
-  return `${audit.changedCount} prediction${audit.changedCount === 1 ? "" : "s"} changed (+${absPP} pp). On a single ${total}-tile coin-flip draw, replacement guesses can occasionally score higher by sampling variability.`;
+
+  const absPP = (Math.round((Math.abs(diffCorrect) / total) * 10000) / 100).toFixed(2);
+  const direction = diffCorrect < 0 ? "dropped" : "rose";
+  const signedPP = diffCorrect < 0 ? `−${absPP}` : `+${absPP}`;
+  const baselineDistance = Math.abs(2 * audit.baselineCorrect - total);
+  const excludedDistance = Math.abs(2 * audit.excludedCorrect - total);
+
+  let chanceClause;
+  if (excludedDistance === 0) {
+    chanceClause = "reaching the 50% chance level";
+  } else if (excludedDistance < baselineDistance) {
+    chanceClause = "moving closer to the 50% chance level";
+  } else if (excludedDistance > baselineDistance) {
+    chanceClause = "moving further from the 50% chance level in this round";
+  } else {
+    chanceClause = "remaining equally distant from the 50% chance level";
+  }
+
+  return `${observation} Accuracy ${direction} from ${basePct} to ${exclPct} (${signedPP} pp), ${chanceClause}.`;
 }
 
 export const GUIDED_TOUR_STEPS = Object.freeze([

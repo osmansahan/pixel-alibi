@@ -280,6 +280,29 @@ async function runBrowserSuite(pw, name, baseUrl) {
     await waitHydrated(page);
     assert.equal(await page.textContent("#statAccuracy"), "100%");
 
+    // 17b. Regression checks for exclusion outcome descriptions
+    await page.goto(`${baseUrl}?mode=satellite&round=6&condition=overlap0&stage=experiment&exclude=1`, { waitUntil: "networkidle" });
+    await waitHydrated(page);
+    assert.equal(await page.textContent("#statAccuracy"), "40.63%");
+    assert.equal(
+      await page.textContent("#flowTakeaway"),
+      "14 nearest neighbours changed, resulting in 9 different predictions. Accuracy dropped from 54.69% to 40.63% (−14.06 pp), moving further from the 50% chance level in this round.",
+    );
+
+    await page.goto(`${baseUrl}?seed=2&condition=overlap0&stage=experiment&exclude=1`, { waitUntil: "networkidle" });
+    await waitHydrated(page);
+    assert.equal(await page.textContent("#statAccuracy"), "50%");
+    assert.equal(
+      await page.textContent("#flowTakeaway"),
+      "1 nearest neighbour changed, but all predicted labels remained the same. Accuracy stayed at 50%.",
+    );
+
+    await page.goto(`${baseUrl}?seed=4&condition=overlap0&stage=experiment&exclude=1`, { waitUntil: "networkidle" });
+    await waitHydrated(page);
+    const s4Text = await page.textContent("#flowTakeaway");
+    assert.match(s4Text, /^No nearest neighbour changed after exclusion, so all predictions remained the same\. Accuracy stayed at /);
+    assert.equal(/disjoint/i.test(s4Text), false);
+
     // 18. Methodology hash & Evidence study=none reload checks + viewport overflow matrix
     await page.goto(`${baseUrl}?stage=methodology#method-04`, { waitUntil: "networkidle" });
     await waitHydrated(page);

@@ -43,6 +43,7 @@ import {
 } from "../src/ui.mjs";
 import { runLeakageAudit } from "../src/audit.mjs";
 import { squaredDistance } from "../src/predict.mjs";
+import { CONDITIONS } from "../src/split.mjs";
 
 test("seed input validation covers empty, negative, fractional and overflowing text", () => {
   assert.equal(validateSeedInput("").ok, false);
@@ -415,39 +416,283 @@ test("semantic stages, evidence study query params and reload preservation round
   assert.deepEqual({ ...parseQuery("?stage=repair") }, { stage: "repair" });
 });
 
-test("describeExclusionOutcome reports drop, unchanged, increase and disjoint outcomes honestly", () => {
-  const dropText = describeExclusionOutcome(
-    { sameSourceCount: 64 },
-    { total: 64, baselineCorrect: 64, excludedCorrect: 35, changedCount: 29 },
-  );
-  assert.match(dropText, /29 predictions changed/);
-  assert.match(dropText, /45\.31 pp/);
+function makeOutcomeRows(total, nbChanged, { disjoint = false } = {}) {
+  return Array.from({ length: total }, (_, i) => ({
+    excludedIndex: disjoint ? null : 64 + i,
+    originalNeighbour: i,
+    excludedNeighbour: i < nbChanged ? 100 + i : i,
+  }));
+}
 
-  const sameText = describeExclusionOutcome(
-    { sameSourceCount: 10 },
-    { total: 64, baselineCorrect: 40, excludedCorrect: 40, changedCount: 4 },
+test("describeExclusionOutcome accurately interprets distance to the 50% chance level across all accuracy transitions", () => {
+  // 1. Drop closer to 50%
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 64 },
+      { total: 64, baselineCorrect: 64, excludedCorrect: 35, changedCount: 29, rows: makeOutcomeRows(64, 64) },
+    ),
+    "64 nearest neighbours changed, resulting in 29 different predictions. Accuracy dropped from 100% to 54.69% (−45.31 pp), moving closer to the 50% chance level.",
   );
-  assert.match(sameText, /4 predictions changed/);
-  assert.match(sameText, /stayed equal/);
 
-  const sameZero = describeExclusionOutcome(
-    { sameSourceCount: 10 },
-    { total: 64, baselineCorrect: 40, excludedCorrect: 40, changedCount: 0 },
+  // 2. Drop further from 50%
+  const dropFurther = describeExclusionOutcome(
+    { sameSourceCount: 14 },
+    { total: 64, baselineCorrect: 35, excludedCorrect: 26, changedCount: 9, rows: makeOutcomeRows(64, 14) },
   );
-  assert.match(sameZero, /did not move/);
-
-  const upText = describeExclusionOutcome(
-    { sameSourceCount: 8 },
-    { total: 64, baselineCorrect: 30, excludedCorrect: 34, changedCount: 6 },
+  assert.equal(
+    dropFurther,
+    "14 nearest neighbours changed, resulting in 9 different predictions. Accuracy dropped from 54.69% to 40.63% (−14.06 pp), moving further from the 50% chance level in this round.",
   );
-  assert.match(upText, /\+6\.25 pp/);
-  assert.match(upText, /sampling variability/i);
+  assert.doesNotMatch(dropFurther, /closer to/i);
 
-  const disjointText = describeExclusionOutcome(
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 14 },
+      { total: 64, baselineCorrect: 32, excludedCorrect: 27, changedCount: 5, rows: makeOutcomeRows(64, 14) },
+    ),
+    "14 nearest neighbours changed, resulting in 5 different predictions. Accuracy dropped from 50% to 42.19% (−7.81 pp), moving further from the 50% chance level in this round.",
+  );
+
+  // 3. Rise closer to 50%
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 12 },
+      { total: 100, baselineCorrect: 40, excludedCorrect: 48, changedCount: 8, rows: makeOutcomeRows(100, 12) },
+    ),
+    "12 nearest neighbours changed, resulting in 8 different predictions. Accuracy rose from 40% to 48% (+8.00 pp), moving closer to the 50% chance level.",
+  );
+
+  // 4. Rise further from 50%
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 10 },
+      { total: 64, baselineCorrect: 32, excludedCorrect: 38, changedCount: 6, rows: makeOutcomeRows(64, 10) },
+    ),
+    "10 nearest neighbours changed, resulting in 6 different predictions. Accuracy rose from 50% to 59.38% (+9.38 pp), moving further from the 50% chance level in this round.",
+  );
+
+  // 5. Symmetric equal distance across 50%
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 14 },
+      { total: 64, baselineCorrect: 36, excludedCorrect: 28, changedCount: 8, rows: makeOutcomeRows(64, 14) },
+    ),
+    "14 nearest neighbours changed, resulting in 8 different predictions. Accuracy dropped from 56.25% to 43.75% (−12.50 pp), remaining equally distant from the 50% chance level.",
+  );
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 8 },
+      { total: 64, baselineCorrect: 30, excludedCorrect: 34, changedCount: 6, rows: makeOutcomeRows(64, 8) },
+    ),
+    "8 nearest neighbours changed, resulting in 6 different predictions. Accuracy rose from 46.88% to 53.13% (+6.25 pp), remaining equally distant from the 50% chance level.",
+  );
+
+  // 6. Exact 50% landing
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 14 },
+      { total: 64, baselineCorrect: 40, excludedCorrect: 32, changedCount: 8, rows: makeOutcomeRows(64, 14) },
+    ),
+    "14 nearest neighbours changed, resulting in 8 different predictions. Accuracy dropped from 62.5% to 50% (−12.50 pp), reaching the 50% chance level.",
+  );
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 10 },
+      { total: 64, baselineCorrect: 26, excludedCorrect: 32, changedCount: 6, rows: makeOutcomeRows(64, 10) },
+    ),
+    "10 nearest neighbours changed, resulting in 6 different predictions. Accuracy rose from 40.63% to 50% (+9.38 pp), reaching the 50% chance level.",
+  );
+});
+
+test("describeExclusionOutcome separates neighbour changes, prediction changes, non-disjoint zero-change, and disjoint sources", () => {
+  assert.equal(describeExclusionOutcome(null, {}), "");
+  assert.equal(describeExclusionOutcome({}, null), "");
+
+  // Neighbour changes, 0 predictions change (singular + plural)
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 1 },
+      { total: 64, baselineCorrect: 32, excludedCorrect: 32, changedCount: 0, rows: makeOutcomeRows(64, 1) },
+    ),
+    "1 nearest neighbour changed, but all predicted labels remained the same. Accuracy stayed at 50%.",
+  );
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 3 },
+      { total: 64, baselineCorrect: 36, excludedCorrect: 36, changedCount: 0, rows: makeOutcomeRows(64, 3) },
+    ),
+    "3 nearest neighbours changed, but all predicted labels remained the same. Accuracy stayed at 56.25%.",
+  );
+
+  // Singular neighbour + singular prediction change
+  assert.match(
+    describeExclusionOutcome(
+      { sameSourceCount: 1 },
+      { total: 64, baselineCorrect: 35, excludedCorrect: 34, changedCount: 1, rows: makeOutcomeRows(64, 1) },
+    ),
+    /^1 nearest neighbour changed, resulting in 1 different prediction\./,
+  );
+
+  // Predictions change, accuracy stays equal
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 10 },
+      { total: 64, baselineCorrect: 40, excludedCorrect: 40, changedCount: 4, rows: makeOutcomeRows(64, 10) },
+    ),
+    "10 nearest neighbours changed, resulting in 4 different predictions. Accuracy stayed equal at 62.5% (40 / 64).",
+  );
+
+  // No neighbour changes on non-disjoint split
+  const nonDisjointZero = describeExclusionOutcome(
     { sameSourceCount: 0 },
-    { total: 64, baselineCorrect: 35, excludedCorrect: 35, changedCount: 0 },
+    { total: 64, baselineCorrect: 33, excludedCorrect: 33, changedCount: 0, rows: makeOutcomeRows(64, 0) },
   );
-  assert.match(disjointText, /disjoint/i);
+  assert.equal(
+    nonDisjointZero,
+    "No nearest neighbour changed after exclusion, so all predictions remained the same. Accuracy stayed at 51.56%.",
+  );
+  assert.doesNotMatch(nonDisjointZero, /disjoint/i);
+
+  // Disjoint sources (with rows and with unseen stub lacking rows)
+  assert.equal(
+    describeExclusionOutcome(
+      { sameSourceCount: 0 },
+      { total: 64, baselineCorrect: 35, excludedCorrect: 35, changedCount: 0, rows: makeOutcomeRows(64, 0, { disjoint: true }) },
+    ),
+    "Training and test sources are disjoint — 0 nearest neighbours and 0 predictions changed. Accuracy stayed at 54.69%.",
+  );
+  assert.equal(
+    describeExclusionOutcome(
+      { conditionId: "unseen", sameSourceCount: 0 },
+      { conditionId: "unseen", total: 64, baselineCorrect: 35, excludedCorrect: 35, changedCount: 0 },
+    ),
+    "Training and test sources are disjoint — 0 nearest neighbours and 0 predictions changed. Accuracy stayed at 54.69%.",
+  );
+});
+
+test("describeExclusionOutcome matches independent audit calculations across 20 synthetic seeds and 50 Sentinel-2 rounds", () => {
+  const counts = {
+    disjoint: 0,
+    noNbNonDisjoint: 0,
+    nbOnly: 0,
+    reached50: 0,
+    closer: 0,
+    further: 0,
+    equalDist: 0,
+  };
+
+  function expectedOutcome(res, aud, label) {
+    const total = aud.total;
+    const disjoint = aud.rows.every((r) => r.excludedIndex === null);
+    const nbChanged = aud.rows.filter((r) => r.originalNeighbour !== r.excludedNeighbour).length;
+    const predChanged = aud.rows.filter((r) => r.originalPrediction !== r.excludedPrediction).length;
+    assert.equal(predChanged, aud.changedCount, `${label}: predChanged mismatch`);
+    const basePct = formatPercent(aud.baselineCorrect, total);
+    const exclPct = formatPercent(aud.excludedCorrect, total);
+    const diff = aud.excludedCorrect - aud.baselineCorrect;
+
+    if (disjoint && nbChanged === 0 && predChanged === 0 && diff === 0) {
+      counts.disjoint += 1;
+      return `Training and test sources are disjoint — 0 nearest neighbours and 0 predictions changed. Accuracy stayed at ${basePct}.`;
+    }
+    if (nbChanged === 0 && predChanged === 0 && diff === 0) {
+      counts.noNbNonDisjoint += 1;
+      return `No nearest neighbour changed after exclusion, so all predictions remained the same. Accuracy stayed at ${basePct}.`;
+    }
+    if (predChanged === 0 && diff === 0) {
+      counts.nbOnly += 1;
+      return `${nbChanged} nearest neighbour${nbChanged === 1 ? "" : "s"} changed, but all predicted labels remained the same. Accuracy stayed at ${basePct}.`;
+    }
+    const obs = `${nbChanged} nearest neighbour${nbChanged === 1 ? "" : "s"} changed, resulting in ${predChanged} different prediction${predChanged === 1 ? "" : "s"}.`;
+    if (diff === 0) {
+      return `${obs} Accuracy stayed equal at ${basePct} (${aud.baselineCorrect} / ${total}).`;
+    }
+    const dBase = Math.abs(2 * aud.baselineCorrect - total);
+    const dExcl = Math.abs(2 * aud.excludedCorrect - total);
+    const absPP = (Math.round((Math.abs(diff) / total) * 10000) / 100).toFixed(2);
+    const dir = diff < 0 ? "dropped" : "rose";
+    const sign = diff < 0 ? "−" : "+";
+    let clause;
+    if (dExcl === 0) {
+      counts.reached50 += 1;
+      clause = "reaching the 50% chance level";
+    } else if (dExcl < dBase) {
+      counts.closer += 1;
+      clause = "moving closer to the 50% chance level";
+    } else if (dExcl > dBase) {
+      counts.further += 1;
+      clause = "moving further from the 50% chance level in this round";
+    } else {
+      counts.equalDist += 1;
+      clause = "remaining equally distant from the 50% chance level";
+    }
+    return `${obs} Accuracy ${dir} from ${basePct} to ${exclPct} (${sign}${absPP} pp), ${clause}.`;
+  }
+
+  for (let seed = 1; seed <= 20; seed++) {
+    const exp = createExperiment({ pixelSeed: seed, labelRound: 0 });
+    for (const c of CONDITIONS) {
+      const res = exp.run(c.id);
+      const aud = runLeakageAudit(res);
+      const label = `synthetic seed=${seed} ${c.id}`;
+      assert.equal(describeExclusionOutcome(res, aud), expectedOutcome(res, aud, label), label);
+    }
+  }
+
+  for (let round = 0; round < 50; round++) {
+    const exp = createRealSatelliteExperiment({ labelRound: round });
+    for (const c of CONDITIONS) {
+      const res = exp.run(c.id);
+      const aud = runLeakageAudit(res);
+      const label = `satellite round=${round + 1} ${c.id}`;
+      assert.equal(describeExclusionOutcome(res, aud), expectedOutcome(res, aud, label), label);
+    }
+  }
+
+  assert.ok(counts.disjoint > 0, "must cover disjoint");
+  assert.ok(counts.noNbNonDisjoint > 0, "must cover non-disjoint zero-change");
+  assert.ok(counts.nbOnly > 0, "must cover neighbour-only change");
+  assert.ok(counts.reached50 > 0, "must cover exact 50% landing");
+  assert.ok(counts.closer > 0, "must cover moving closer to 50%");
+  assert.ok(counts.further > 0, "must cover moving further from 50%");
+  assert.ok(counts.equalDist > 0, "must cover equal distance across 50%");
+
+  // Specific regression cases verified verbatim
+  const s1 = createExperiment({ pixelSeed: 1, labelRound: 0 }).run("overlap80");
+  assert.equal(
+    describeExclusionOutcome(s1, runLeakageAudit(s1)),
+    "64 nearest neighbours changed, resulting in 29 different predictions. Accuracy dropped from 100% to 54.69% (−45.31 pp), moving closer to the 50% chance level.",
+  );
+  const s2 = createExperiment({ pixelSeed: 2, labelRound: 0 }).run("overlap0");
+  assert.equal(
+    describeExclusionOutcome(s2, runLeakageAudit(s2)),
+    "1 nearest neighbour changed, but all predicted labels remained the same. Accuracy stayed at 50%.",
+  );
+  const s4 = createExperiment({ pixelSeed: 4, labelRound: 0 }).run("overlap0");
+  const s4Text = describeExclusionOutcome(s4, runLeakageAudit(s4));
+  assert.match(s4Text, /^No nearest neighbour changed after exclusion, so all predictions remained the same\./);
+  assert.doesNotMatch(s4Text, /disjoint/i);
+
+  const sat6 = createRealSatelliteExperiment({ labelRound: 5 }).run("overlap0");
+  assert.equal(
+    describeExclusionOutcome(sat6, runLeakageAudit(sat6)),
+    "14 nearest neighbours changed, resulting in 9 different predictions. Accuracy dropped from 54.69% to 40.63% (−14.06 pp), moving further from the 50% chance level in this round.",
+  );
+  const sat8 = createRealSatelliteExperiment({ labelRound: 7 }).run("overlap0");
+  assert.equal(
+    describeExclusionOutcome(sat8, runLeakageAudit(sat8)),
+    "14 nearest neighbours changed, resulting in 8 different predictions. Accuracy dropped from 62.5% to 50% (−12.50 pp), reaching the 50% chance level.",
+  );
+  const sat24 = createRealSatelliteExperiment({ labelRound: 23 }).run("overlap0");
+  assert.equal(
+    describeExclusionOutcome(sat24, runLeakageAudit(sat24)),
+    "14 nearest neighbours changed, resulting in 8 different predictions. Accuracy dropped from 56.25% to 43.75% (−12.50 pp), remaining equally distant from the 50% chance level.",
+  );
+  const sat26 = createRealSatelliteExperiment({ labelRound: 25 }).run("overlap0");
+  assert.equal(
+    describeExclusionOutcome(sat26, runLeakageAudit(sat26)),
+    "14 nearest neighbours changed, resulting in 5 different predictions. Accuracy dropped from 50% to 42.19% (−7.81 pp), moving further from the 50% chance level in this round.",
+  );
 });
 
 test("study=none round-trips on evidence and is omitted on other stages", () => {

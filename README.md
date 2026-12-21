@@ -133,7 +133,7 @@ node --test
 node scripts/replay.mjs evidence-example.json evidence-audit-example.json evidence-v3-satellite-example.json
 ```
 
-The [CI workflow](.github/workflows/test.yml) runs both commands on pushes and pull requests. The [121 automated tests](tests/) cover tie-breaking, label isolation, invalid inputs, split repair, image sampling, evidence tampering, URL/intervention state and reference results. [Mutation checks](docs/mutation-checks.md) document four deliberately introduced faults and the tests that caught them.
+The [CI workflow](.github/workflows/test.yml) runs both commands on pushes and pull requests. The [123 automated tests](tests/) cover tie-breaking, label isolation, invalid inputs, split repair, image sampling, evidence tampering, URL/intervention state and reference results. [Mutation checks](docs/mutation-checks.md) document four deliberately introduced faults and the tests that caught them.
 
 | Command | Output |
 |---|---|
