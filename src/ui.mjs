@@ -360,6 +360,28 @@ export function pickUnusedTrainRow(result) {
   return null;
 }
 
+export function getActiveIntervention({ flowExcluded = false, flipTrainIndex = null } = {}) {
+  if (flowExcluded) return "excluded";
+  if (flipTrainIndex !== null && flipTrainIndex !== undefined) return "flipped";
+  return "baseline";
+}
+
+export function evidenceFilename({
+  datasetMode = "synthetic",
+  pixelSeed = 1,
+  labelRound = 0,
+  conditionId = "overlap80",
+  intervention = "baseline",
+  flippedTrainIndex = null,
+} = {}) {
+  const base = `pixel-alibi-v3-${datasetMode}-seed${pixelSeed}-round${labelRound + 1}-${conditionId}`;
+  if (intervention === "excluded") return `${base}-excluded.json`;
+  if (intervention === "flipped" && flippedTrainIndex !== null && flippedTrainIndex !== undefined) {
+    return `${base}-flip${flippedTrainIndex + 1}.json`;
+  }
+  return `${base}.json`;
+}
+
 /** Parse query params safely (invalid values ignored; URL `round` is 1-based, returned `labelRound` is 0-based). */
 export function parseQuery(search) {
   const params = new URLSearchParams(String(search ?? ""));
@@ -416,6 +438,16 @@ export function parseQuery(search) {
     out.study = studyText;
   }
 
+  const excludeText = params.get("exclude");
+  if (excludeText === "1") {
+    out.flowExcluded = true;
+  }
+
+  const flowText = params.get("flow");
+  if (flowText === "focus" || flowText === "overview") {
+    out.flowViewMode = flowText;
+  }
+
   return Object.freeze(out);
 }
 
@@ -429,6 +461,8 @@ export function buildQuery({
   view = "accuracy",
   stage = "explore",
   study = null,
+  flowExcluded = false,
+  flowViewMode = null,
 } = {}) {
   const params = new URLSearchParams();
   if (mode === "satellite") params.set("mode", "satellite");
@@ -441,16 +475,27 @@ export function buildQuery({
   }
   if (view === "attribution") params.set("view", "attribution");
   const isKnownStage = stage && (WORKSPACE_STAGES.includes(stage) || APP_STAGES.includes(stage));
+  const hasExplicitFlow = flowViewMode === "focus" || flowViewMode === "overview";
   if (isKnownStage && stage !== "explore") {
     const keepExplicitExperiment =
       stage === "experiment" &&
-      (view === "attribution" || selectedTest !== 0 || flipTrainIndex !== null);
+      (view === "attribution" ||
+        selectedTest !== 0 ||
+        flipTrainIndex !== null ||
+        flowExcluded ||
+        hasExplicitFlow);
     if (stage !== "experiment" || keepExplicitExperiment) {
       params.set("stage", stage);
     }
   }
   if (stage === "evidence" && study && (study === "none" || EVIDENCE_STUDIES.includes(study))) {
     params.set("study", study);
+  }
+  if (flowExcluded) {
+    params.set("exclude", "1");
+  }
+  if (hasExplicitFlow) {
+    params.set("flow", flowViewMode);
   }
   const query = params.toString();
   return query ? `?${query}` : "";

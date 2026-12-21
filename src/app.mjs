@@ -45,11 +45,13 @@ import {
   buildExcludedInspectorView,
   buildInspectorModel,
   buildQuery,
+  evidenceFilename,
   expectedAccuracy,
   firstLeakingTestIndex,
   formatClearedFlipNotice,
   formatCount,
   formatPercent,
+  getActiveIntervention,
   heroCopyForRun,
   histogramChartModel,
   nextChangedTestIndex,
@@ -204,6 +206,8 @@ const els = {
   randSummary: $("randSummary"),
   randCanvas: $("randCanvas"),
   evidenceModeNote: $("evidenceModeNote"),
+  evidenceSummaryBox: $("evidenceSummaryBox"),
+  evidenceFlipPausedNote: $("evidenceFlipPausedNote"),
   exportBtn: $("exportBtn"),
   importBtn: $("importBtn"),
   tamperDemoBtn: $("tamperDemoBtn"),
@@ -246,6 +250,7 @@ const state = {
   stage: "experiment", // "experiment" | "evidence" | "audit" | "methodology" | "investigate"
   study: "random-labels", // "random-labels" | "zero-overlap" | "leaderboard" | "sensitivity"
   flowViewMode: typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 640px)").matches ? "focus" : "overview",
+  flowViewModeExplicit: false,
   flowExcluded: false,
   conditionId: "overlap80",
   selectedTest: 0,
@@ -307,6 +312,7 @@ let latestBatchRound = null;
 let latestBatchTargetSeeds = 100;
 let latestBatchStatusText = "";
 let lastLightboxTrigger = null;
+let isHydrating = true;
 
 function formatStaleBatchStatus() {
   const completedSeeds =
@@ -1233,6 +1239,7 @@ function renderEmptyCustomView() {
   renderModeChrome();
   renderRealVsSynth();
   renderFocusView();
+  renderEvidenceSummary();
 
   els.heroScoreLine.textContent = "Upload a photo to run.";
   els.heroQuestion.textContent =
@@ -1298,6 +1305,7 @@ function renderEmptyCustomView() {
 
   labPanels.update({
     customEmpty: true,
+    flowExcluded: false,
     mode: "custom",
     modeLabel: "Custom image",
     customRev: customImageRev,
@@ -1341,6 +1349,7 @@ function renderAll() {
   renderHero();
   renderAuditPanel(baselineAudit);
   renderFocusView();
+  renderEvidenceSummary();
 
   els.labelRoundNote.textContent =
     `Label round ${experiment.labelRound + 1}. Images and neighbour choices do not change — only the answers do.`;
@@ -1386,6 +1395,7 @@ function renderAll() {
     labelRound: experiment.labelRound,
     selectedTest: state.selectedTest,
     flipTrainIndex: state.flipTrainIndex,
+    flowExcluded: state.flowExcluded,
     currentCorrectCount: currentResult.correctCount,
     challengeChoice: state.challengeChoice,
     baselineResult,
@@ -1411,11 +1421,29 @@ function setStage(nextStage, { study = null } = {}) {
   renderAll();
 }
 
+function setFlowExcluded(nextExcluded, { animate = false, sync = true } = {}) {
+  const next = Boolean(nextExcluded);
+  state.flowExcluded = next;
+  labPanels.setFlowExcludedVisual(next, { animate });
+  if (!isCustomEmpty() && currentResult && baselineAudit && els.testGrid) {
+    renderFocusView();
+    buildGrid(currentResult, baselineAudit);
+    updateSelectionClasses();
+    renderInspector();
+    renderModeChrome();
+    renderEvidenceSummary();
+  } else {
+    renderEvidenceSummary();
+  }
+  if (sync) syncUrl();
+}
+
 function switchMode(nextMode) {
   if (nextMode !== "synthetic" && nextMode !== "satellite" && nextMode !== "custom") return;
   customImageLoadToken += 1;
   importFileToken += 1;
   state.mode = nextMode;
+  state.flowExcluded = false;
   clearFlipState();
   clearSeedError();
   if (nextMode === "synthetic") {
@@ -1464,12 +1492,13 @@ function setGridView(view) {
 
 function setCondition(conditionId) {
   if (isCustomEmpty()) return;
-  if (conditionId === state.conditionId && state.flipTrainIndex === null) {
+  if (conditionId === state.conditionId && state.flipTrainIndex === null && !state.flowExcluded) {
     renderAll();
     return;
   }
   const reason = conditionId === state.conditionId ? "resetting the condition" : "switching condition";
   state.conditionId = conditionId;
+  state.flowExcluded = false;
   clearFlipState({ reason });
   renderAll();
 }
@@ -1477,6 +1506,7 @@ function setCondition(conditionId) {
 function applySeedValue(value) {
   if (state.mode !== "synthetic") return;
   experiment = createExperiment({ pixelSeed: value, labelRound: 0 });
+  state.flowExcluded = false;
   clearFlipState({ reason: "changing pixel seed" });
   els.seedInput.value = String(value);
   clearSeedError();
@@ -1491,6 +1521,7 @@ function loadExperiment({
   selectedTest = 0,
   flipTrainIndex = null,
   view = state.gridView,
+  flowExcluded = false,
 } = {}) {
   customImageLoadToken += 1;
   importFileToken += 1;
@@ -1502,6 +1533,7 @@ function loadExperiment({
   state.conditionId = conditionId;
   state.selectedTest = selectedTest;
   state.gridView = view === "attribution" ? "attribution" : "accuracy";
+  state.flowExcluded = Boolean(flowExcluded);
   clearFlipState();
   if (flipTrainIndex !== null) {
     const trial = experiment.flipTrial(conditionId, flipTrainIndex);
@@ -1535,6 +1567,7 @@ function applyPreset(preset) {
 }
 
 function syncUrl() {
+  if (isHydrating) return;
   if (typeof window === "undefined" || !window.history || !window.location) return;
   const query = buildQuery({
     mode: state.mode,
@@ -1546,6 +1579,8 @@ function syncUrl() {
     view: state.gridView,
     stage: state.stage,
     study: state.stage === "evidence" ? state.study : null,
+    flowExcluded: state.flowExcluded,
+    flowViewMode: state.flowViewModeExplicit ? state.flowViewMode : null,
   });
   const { pathname, search, hash } = window.location;
   const isMethodAnchor = /^#method-(0[1-9]|10)$/.test(hash);
@@ -1601,14 +1636,18 @@ if (els.expOverlapSelect) {
 if (els.flowModeOverviewBtn) {
   els.flowModeOverviewBtn.addEventListener("click", () => {
     state.flowViewMode = "overview";
+    state.flowViewModeExplicit = true;
     renderFocusView();
     labPanels.redrawCharts();
+    syncUrl();
   });
 }
 if (els.flowModeFocusBtn) {
   els.flowModeFocusBtn.addEventListener("click", () => {
     state.flowViewMode = "focus";
+    state.flowViewModeExplicit = true;
     renderFocusView();
+    syncUrl();
   });
 }
 if (els.focusPrevBtn) {
@@ -1677,7 +1716,7 @@ if (els.backToExpBtn) {
 }
 if (els.inspectorRestoreBtn) {
   els.inspectorRestoreBtn.addEventListener("click", () => {
-    labPanels.setFlowExcluded(false);
+    setFlowExcluded(false, { animate: false, sync: true });
   });
 }
 
@@ -1738,6 +1777,7 @@ async function handleCustomImageFile(file) {
     importFileToken += 1;
     els.importResult.replaceChildren();
     state.mode = "custom";
+    state.flowExcluded = false;
     experiment = createExperimentFromPixels({
       sourcesPixels: customSources,
       pixelSeed: 1,
@@ -1996,20 +2036,20 @@ els.gotoForm.addEventListener("submit", (event) => {
 els.gotoInput.addEventListener("input", clearGotoError);
 
 els.flipPreviewBtn.addEventListener("click", () => {
-  if (!currentResult || state.flipTrainIndex !== null) return;
+  if (!currentResult || state.flipTrainIndex !== null || state.flowExcluded) return;
   const model = buildInspectorModel(currentResult, state.selectedTest);
   setPendingForecast(model.chosenIndex);
 });
 
 els.flipUnusedBtn.addEventListener("click", () => {
-  if (!currentResult || state.flipTrainIndex !== null) return;
+  if (!currentResult || state.flipTrainIndex !== null || state.flowExcluded) return;
   const unused = pickUnusedTrainRow(currentResult);
   if (unused !== null) setPendingForecast(unused);
 });
 
 els.flipRowForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!currentResult || state.flipTrainIndex !== null) return;
+  if (!currentResult || state.flipTrainIndex !== null || state.flowExcluded) return;
   const checked = validateTrainRowInput(els.flipRowInput.value);
   if (!checked.ok) {
     els.flipRowError.textContent = checked.message;
@@ -2033,7 +2073,7 @@ els.flipCancelBtn.addEventListener("click", () => {
 });
 
 els.flipApplyBtn.addEventListener("click", () => {
-  if (isCustomEmpty() || state.pendingTrainIndex === null) return;
+  if (isCustomEmpty() || state.pendingTrainIndex === null || state.flowExcluded) return;
   const trial = experiment.flipTrial(state.conditionId, state.pendingTrainIndex);
   state.flipTrainIndex = trial.trainIndex;
   state.flipOutcome = trial;
@@ -2218,15 +2258,87 @@ els.exportCsvBtn.addEventListener("click", () => {
   );
 });
 
+function renderEvidenceSummary() {
+  if (!els.evidenceSummaryBox) return;
+  if (isCustomEmpty() || !baselineResult || !baselineAudit || !currentResult) {
+    els.evidenceSummaryBox.replaceChildren(
+      el("p", "control-note", "No image loaded yet — upload a photo in Experiment mode before exporting evidence."),
+    );
+    if (els.evidenceFlipPausedNote) {
+      els.evidenceFlipPausedNote.hidden = true;
+      els.evidenceFlipPausedNote.textContent = "";
+    }
+    if (els.exportBtn) els.exportBtn.textContent = "Export evidence v3 (.json)";
+    return;
+  }
+
+  const intervention = getActiveIntervention(state);
+  const datasetLabel =
+    state.mode === "satellite"
+      ? "Sentinel-2"
+      : state.mode === "custom"
+        ? "Custom image"
+        : `Synthetic (seed ${experiment.pixelSeed})`;
+  const condLabel = baselineResult.condition.label;
+  const rows = [
+    ["Dataset", datasetLabel],
+    ["Condition", condLabel],
+  ];
+  if (intervention === "excluded") {
+    rows.push(
+      ["Baseline", `${formatPercent(baselineAudit.baselineCorrect, baselineAudit.total)} (${baselineAudit.baselineCorrect}/${baselineAudit.total})`],
+      ["After exclusion", `${formatPercent(baselineAudit.excludedCorrect, baselineAudit.total)} (${baselineAudit.excludedCorrect}/${baselineAudit.total})`],
+      ["Placebo", `${formatPercent(baselineAudit.placeboCorrect, baselineAudit.total)} (${baselineAudit.placeboCorrect}/${baselineAudit.total})`],
+    );
+    if (els.exportBtn) els.exportBtn.textContent = "Export audit evidence (.json)";
+  } else if (intervention === "flipped") {
+    rows.push(
+      ["Intervention", `Training label #${state.flipTrainIndex + 1} flipped`],
+      ["Accuracy", `${formatPercent(currentResult.correctCount, currentResult.test.length)} (${currentResult.correctCount}/${currentResult.test.length})`],
+    );
+    if (els.exportBtn) els.exportBtn.textContent = "Export evidence v3 (.json)";
+  } else {
+    rows.push(
+      ["Active result", "Baseline"],
+      ["Accuracy", `${formatPercent(baselineResult.correctCount, baselineResult.test.length)} (${baselineResult.correctCount}/${baselineResult.test.length})`],
+    );
+    if (els.exportBtn) els.exportBtn.textContent = "Export evidence v3 (.json)";
+  }
+
+  const title = el("p", "evidence-summary-title", "Evidence summary");
+  const dl = el("dl", "evidence-summary-list");
+  for (const [label, value] of rows) {
+    const row = el("div", "evidence-summary-row");
+    row.append(el("dt", "", label), el("dd", "", value));
+    dl.append(row);
+  }
+  els.evidenceSummaryBox.replaceChildren(title, dl);
+
+  if (els.evidenceFlipPausedNote) {
+    const flipPaused = intervention === "excluded" && state.flipTrainIndex !== null;
+    els.evidenceFlipPausedNote.hidden = !flipPaused;
+    els.evidenceFlipPausedNote.textContent = flipPaused
+      ? `Your label flip on train #${state.flipTrainIndex + 1} is paused. This audit compares the original baseline with same-source exclusion.`
+      : "";
+  }
+}
+
 function currentEvidenceObject() {
-  const boot = labPanels.getLatestBootstrapFor({
-    mode: state.mode,
-    customRev: customImageRev,
-    pixelSeed: experiment.pixelSeed,
-    labelRound: experiment.labelRound,
-    conditionId: state.conditionId,
-    flipTrainIndex: state.flipTrainIndex,
-  });
+  const intervention = getActiveIntervention(state);
+  const isFlipped = intervention === "flipped";
+  const result = isFlipped ? currentResult : baselineResult;
+  const audit = isFlipped ? null : baselineAudit;
+  const flipOutcome = isFlipped ? state.flipOutcome : null;
+  const boot = isFlipped
+    ? null
+    : labPanels.getLatestBootstrapFor({
+        mode: state.mode,
+        customRev: customImageRev,
+        pixelSeed: experiment.pixelSeed,
+        labelRound: experiment.labelRound,
+        conditionId: state.conditionId,
+        flipTrainIndex: null,
+      });
   const stats = boot
     ? {
         bootstrapReplicates: boot.replicates,
@@ -2235,26 +2347,32 @@ function currentEvidenceObject() {
         dropCiHighPP: boot.dropPP.ciHigh,
       }
     : null;
-  return buildEvidence(experiment, currentResult, {
-    forecast: state.flipOutcome ? state.flipOutcome.forecast : null,
-    actualChanged: state.flipOutcome ? state.flipOutcome.actualChanged : null,
-    audit: state.flipTrainIndex === null ? baselineAudit : null,
+  return buildEvidence(experiment, result, {
+    forecast: flipOutcome ? flipOutcome.forecast : null,
+    actualChanged: flipOutcome ? flipOutcome.actualChanged : null,
+    audit,
     schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
     datasetMode: state.mode,
     labelMode: "coin-flip",
-    stats: state.flipTrainIndex === null ? stats : null,
+    stats,
   });
 }
 
 els.exportBtn.addEventListener("click", () => {
-  if (isCustomEmpty() || !currentResult) return;
+  if (isCustomEmpty() || !currentResult || !baselineResult) return;
+  const intervention = getActiveIntervention(state);
   const evidence = currentEvidenceObject();
   downloadBlob(
     JSON.stringify(evidence, null, 2),
     "application/json",
-    `pixel-alibi-v3-${evidence.datasetMode}-seed${evidence.pixelSeed}-round${evidence.labelRound + 1}-${evidence.conditionId}` +
-      (evidence.flippedTrainIndex !== null ? `-flip${evidence.flippedTrainIndex + 1}` : "") +
-      ".json",
+    evidenceFilename({
+      datasetMode: evidence.datasetMode,
+      pixelSeed: evidence.pixelSeed,
+      labelRound: evidence.labelRound,
+      conditionId: evidence.conditionId,
+      intervention,
+      flippedTrainIndex: evidence.flippedTrainIndex,
+    }),
   );
 });
 
@@ -2371,9 +2489,8 @@ els.importInput.addEventListener("change", async () => {
     ),
   );
   if (canLoadInteractive) {
-    const loadBtn = el("button", "btn", "Load this verified experiment");
-    loadBtn.type = "button";
-    loadBtn.addEventListener("click", () => {
+    const actions = el("div", "import-result-actions");
+    const loadWithExclusion = (excluded, labelText) => {
       loadExperiment({
         mode: targetMode,
         pixelSeed: evidence.pixelSeed,
@@ -2381,16 +2498,34 @@ els.importInput.addEventListener("change", async () => {
         conditionId: evidence.conditionId,
         selectedTest: 0,
         flipTrainIndex: evidence.flippedTrainIndex,
+        flowExcluded: excluded,
       });
       renderAll();
       renderImportStatus("pass", "Loaded.", [
         document.createTextNode(
           `Showing ${targetMode} seed ${evidence.pixelSeed}, label round ${evidence.labelRound + 1}` +
-            (evidence.flippedTrainIndex !== null ? `, with train #${evidence.flippedTrainIndex + 1} flipped.` : "."),
+            (evidence.flippedTrainIndex !== null
+              ? `, with train #${evidence.flippedTrainIndex + 1} flipped.`
+              : ` (${labelText}).`),
         ),
       ]);
-    });
-    nodes.push(loadBtn);
+    };
+
+    if (outcome.summary.auditSummary && evidence.flippedTrainIndex === null) {
+      const baseBtn = el("button", "btn btn-small", "View baseline");
+      baseBtn.type = "button";
+      baseBtn.addEventListener("click", () => loadWithExclusion(false, "baseline view"));
+      const exclBtn = el("button", "btn btn-primary btn-small", "View exclusion");
+      exclBtn.type = "button";
+      exclBtn.addEventListener("click", () => loadWithExclusion(true, "same-source exclusion view"));
+      actions.append(baseBtn, exclBtn);
+    } else {
+      const loadBtn = el("button", "btn btn-small", "Load this verified experiment");
+      loadBtn.type = "button";
+      loadBtn.addEventListener("click", () => loadWithExclusion(false, "verified run"));
+      actions.append(loadBtn);
+    }
+    nodes.push(actions);
   }
   renderImportStatus("pass", "Verification passed.", nodes);
 });
@@ -2668,15 +2803,11 @@ const labPanels = createLabPanels(document, {
     }
     syncUrl();
   },
-  onFlowExcludedChange(excluded) {
-    state.flowExcluded = excluded;
-    renderFocusView();
-    if (!isCustomEmpty() && currentResult && baselineAudit && els.testGrid) {
-      buildGrid(currentResult, baselineAudit);
-      updateSelectionClasses();
-      renderInspector();
-      renderModeChrome();
-    }
+  onToggleFlowExcluded() {
+    if (isCustomEmpty() || !baselineResult) return;
+    const next = !state.flowExcluded;
+    if (next) labPanels.markDetectiveStep("exclude");
+    setFlowExcluded(next, { animate: true, sync: true });
   },
   onSelectTileFromFlow(index) {
     selectTest(index);
@@ -2684,6 +2815,7 @@ const labPanels = createLabPanels(document, {
   onFocusTileFromFlow(index) {
     state.selectedTest = index;
     state.flowViewMode = "focus";
+    state.flowViewModeExplicit = true;
     renderFocusView();
     syncUrl();
   },
@@ -2719,6 +2851,10 @@ if (isMethodHash && state.stage === "methodology") {
   const targetMethod = document.getElementById(methodHash.slice(1));
   if (targetMethod) targetMethod.open = true;
 }
+if (initial.flowViewMode) {
+  state.flowViewMode = initial.flowViewMode;
+  state.flowViewModeExplicit = true;
+}
 loadExperiment({
   mode: initial.mode ?? "synthetic",
   pixelSeed: initial.seed ?? 1,
@@ -2727,8 +2863,11 @@ loadExperiment({
   selectedTest: initial.test ?? 0,
   flipTrainIndex: initial.flipTrainIndex ?? null,
   view: initial.view ?? "accuracy",
+  flowExcluded: initial.flowExcluded === true,
 });
 renderAll();
+isHydrating = false;
+syncUrl();
 if (isMethodHash && state.stage === "methodology") {
   const targetMethod = document.getElementById(methodHash.slice(1));
   if (targetMethod) targetMethod.scrollIntoView({ block: "start" });

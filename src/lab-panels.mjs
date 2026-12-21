@@ -315,9 +315,6 @@ export function createLabPanels(doc, callbacks) {
       flowRafId = null;
     }
     if (!lastContext) return;
-    if (typeof callbacks.onFlowExcludedChange === "function") {
-      callbacks.onFlowExcludedChange(flowExcluded);
-    }
     if (prefersReducedMotion() || typeof requestAnimationFrame !== "function") {
       flowProgress = target;
       drawFlowFrame(lastContext);
@@ -745,18 +742,19 @@ export function createLabPanels(doc, callbacks) {
     }
   }
 
-  function setFlowExcluded(excluded) {
+  function setFlowExcludedVisual(excluded, { animate = false } = {}) {
     const next = Boolean(excluded);
     if (flowRafId !== null && typeof cancelAnimationFrame === "function") {
       cancelAnimationFrame(flowRafId);
       flowRafId = null;
     }
     flowExcluded = next;
+    if (animate) {
+      animateFlowTo(next ? 1 : 0);
+      return;
+    }
     flowProgress = next ? 1 : 0;
     if (lastContext) drawFlowFrame(lastContext);
-    if (typeof callbacks.onFlowExcludedChange === "function") {
-      callbacks.onFlowExcludedChange(flowExcluded);
-    }
   }
 
   // Wire top navigation tabs
@@ -863,9 +861,11 @@ export function createLabPanels(doc, callbacks) {
 
   els.toggleLeakageFlowBtn.addEventListener("click", () => {
     if (!lastContext || lastContext.customEmpty || !lastContext.baselineResult) return;
-    flowExcluded = !flowExcluded;
-    if (flowExcluded) markDetectiveStep("exclude");
-    animateFlowTo(flowExcluded ? 1 : 0);
+    if (typeof callbacks.onToggleFlowExcluded === "function") {
+      callbacks.onToggleFlowExcluded();
+    } else {
+      setFlowExcludedVisual(!flowExcluded, { animate: true });
+    }
   });
 
   function flowCanvasCoords(event) {
@@ -1053,20 +1053,20 @@ export function createLabPanels(doc, callbacks) {
   }
 
   function update(ctx) {
+    const nextExcluded = Boolean(ctx.flowExcluded);
     const flowKey = ctx.customEmpty
       ? "custom:empty"
       : `${ctx.mode}:${ctx.customRev ?? 0}:${ctx.pixelSeed}:${ctx.conditionId}`;
-    if (flowKey !== lastFlowKey) {
+    if (flowKey !== lastFlowKey || flowExcluded !== nextExcluded) {
       if (flowRafId !== null && typeof cancelAnimationFrame === "function") {
         cancelAnimationFrame(flowRafId);
         flowRafId = null;
       }
-      flowExcluded = false;
-      flowProgress = 0;
-      flowHovered = -1;
-      lastFlowKey = flowKey;
-      if (typeof callbacks.onFlowExcludedChange === "function") {
-        callbacks.onFlowExcludedChange(false);
+      flowExcluded = nextExcluded;
+      flowProgress = nextExcluded ? 1 : 0;
+      if (flowKey !== lastFlowKey) {
+        flowHovered = -1;
+        lastFlowKey = flowKey;
       }
     }
     lastContext = ctx;
@@ -1121,7 +1121,8 @@ export function createLabPanels(doc, callbacks) {
     renderChartTo,
     openStudy,
     getOpenStudies,
-    setFlowExcluded,
+    setFlowExcludedVisual,
+    setFlowExcluded: setFlowExcludedVisual,
     isFlowExcluded: () => flowExcluded,
     markDetectiveStep,
     resetDetective,

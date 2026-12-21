@@ -2,8 +2,8 @@
 
 Each fault below was injected **one at a time** into a scratch copy of this
 repository (never into the submitted tree), the relevant test file was run,
-and the fault was reverted. The clean tree passes the full suite: **118 tests,
-118 pass, 0 fail**.
+and the fault was reverted. The clean tree passes the full suite: **121 tests,
+121 pass, 0 fail**.
 
 | # | Deliberate fault | Relevant run | Caught by |
 |---|---|---|---|

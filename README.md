@@ -133,7 +133,7 @@ node --test
 node scripts/replay.mjs evidence-example.json evidence-audit-example.json evidence-v3-satellite-example.json
 ```
 
-The [CI workflow](.github/workflows/test.yml) runs both commands on pushes and pull requests. The [118 automated tests](tests/) cover tie-breaking, label isolation, invalid inputs, split repair, image sampling, evidence tampering and reference results. [Mutation checks](docs/mutation-checks.md) document four deliberately introduced faults and the tests that caught them.
+The [CI workflow](.github/workflows/test.yml) runs both commands on pushes and pull requests. The [121 automated tests](tests/) cover tie-breaking, label isolation, invalid inputs, split repair, image sampling, evidence tampering, URL/intervention state and reference results. [Mutation checks](docs/mutation-checks.md) document four deliberately introduced faults and the tests that caught them.
 
 | Command | Output |
 |---|---|
@@ -142,6 +142,7 @@ The [CI workflow](.github/workflows/test.yml) runs both commands on pushes and p
 | `node scripts/run-real-audit.mjs` | Sentinel-2 random-label results and synthetic comparison |
 | `node scripts/run-real-classification.mjs` | Three-fold land-cover results for all five models |
 | `node scripts/generate-chart-svg.mjs` | Regenerates the three figures in [docs](docs/) |
+| `node scripts/browser-e2e.mjs` | Repeatable 3-browser (Chromium, Firefox, WebKit) E2E check (requires external `playwright-core`) |
 
 The browser also runs the 100-seed audit and exports per-seed CSV results. **Label randomisation** redraws the answers on fixed images. **Source bootstrap** resamples the 64 paired test-source outcomes with replacement to estimate 95% intervals for the current run. It keeps the training set and neighbour choices fixed.
 

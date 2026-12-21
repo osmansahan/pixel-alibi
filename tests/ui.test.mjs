@@ -16,6 +16,7 @@ import {
   describeExclusionOutcome,
   DETECTIVE_STEPS,
   EVIDENCE_STUDIES,
+  evidenceFilename,
   expectedAccuracy,
   firstLeakingTestIndex,
   flowHitTestTestTile,
@@ -23,6 +24,7 @@ import {
   formatClearedFlipNotice,
   formatCount,
   formatPercent,
+  getActiveIntervention,
   GUIDED_PRESETS,
   GUIDED_TOUR_STEPS,
   heroCopyForRun,
@@ -488,4 +490,62 @@ test("buildExcludedInspectorView exposes the post-exclusion neighbour and unseen
   assert.equal(unseenView.removedIndex, null);
   assert.equal(unseenView.removedEntry, null);
   assert.equal(unseenView.unchangedNeighbour, true);
+});
+
+test("getActiveIntervention and evidenceFilename reflect baseline, flipped, excluded and paused-flip states", () => {
+  assert.equal(getActiveIntervention({ flowExcluded: false, flipTrainIndex: null }), "baseline");
+  assert.equal(getActiveIntervention({ flowExcluded: false, flipTrainIndex: 64 }), "flipped");
+  assert.equal(getActiveIntervention({ flowExcluded: true, flipTrainIndex: null }), "excluded");
+  assert.equal(getActiveIntervention({ flowExcluded: true, flipTrainIndex: 64 }), "excluded");
+
+  assert.equal(
+    evidenceFilename({ datasetMode: "synthetic", pixelSeed: 1, labelRound: 0, conditionId: "overlap80", intervention: "baseline", flippedTrainIndex: null }),
+    "pixel-alibi-v3-synthetic-seed1-round1-overlap80.json",
+  );
+  assert.equal(
+    evidenceFilename({ datasetMode: "synthetic", pixelSeed: 1, labelRound: 0, conditionId: "overlap80", intervention: "flipped", flippedTrainIndex: 64 }),
+    "pixel-alibi-v3-synthetic-seed1-round1-overlap80-flip65.json",
+  );
+  assert.equal(
+    evidenceFilename({ datasetMode: "synthetic", pixelSeed: 1, labelRound: 0, conditionId: "overlap80", intervention: "excluded", flippedTrainIndex: 64 }),
+    "pixel-alibi-v3-synthetic-seed1-round1-overlap80-excluded.json",
+  );
+});
+
+test("exclude and flow URL params round-trip safely and ignore malformed values", () => {
+  const q1 = buildQuery({ stage: "investigate", selectedTest: 1, flowExcluded: true });
+  assert.equal(q1, "?test=2&stage=investigate&exclude=1");
+  const p1 = parseQuery(q1);
+  assert.equal(p1.flowExcluded, true);
+  assert.equal(p1.test, 1);
+  assert.equal(p1.stage, "investigate");
+
+  const q2 = buildQuery({
+    mode: "satellite",
+    conditionId: "overlap0",
+    stage: "experiment",
+    flowExcluded: true,
+    flowViewMode: "focus",
+  });
+  assert.equal(q2, "?mode=satellite&condition=overlap0&stage=experiment&exclude=1&flow=focus");
+  const p2 = parseQuery(q2);
+  assert.equal(p2.mode, "satellite");
+  assert.equal(p2.conditionId, "overlap0");
+  assert.equal(p2.stage, "experiment");
+  assert.equal(p2.flowExcluded, true);
+  assert.equal(p2.flowViewMode, "focus");
+
+  const q3 = buildQuery({ stage: "experiment", flowViewMode: "overview" });
+  assert.equal(q3, "?stage=experiment&flow=overview");
+  assert.equal(parseQuery(q3).flowViewMode, "overview");
+
+  // Default baseline URL omits exclude and flow
+  assert.equal(buildQuery({ stage: "experiment", flowExcluded: false, flowViewMode: null }), "");
+
+  // Invalid values are ignored without crashing
+  for (const bad of ["?exclude=abc", "?exclude=0", "?exclude=-1", "?exclude=999", "?flow=invalid"]) {
+    const parsed = parseQuery(bad);
+    assert.equal(parsed.flowExcluded, undefined);
+    assert.equal(parsed.flowViewMode, undefined);
+  }
 });

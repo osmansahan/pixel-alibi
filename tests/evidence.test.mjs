@@ -495,3 +495,57 @@ test("schema v3 supports synthetic, satellite coin-flip, satellite 10-class and 
   assert.equal(tcOut.field, "audit.excludedNeighbours");
   assert.equal(tcOut.index, 0);
 });
+
+test("schema v3 intervention export separates baseline/exclusion audit from flipped runs and catches excluded tamper", () => {
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const baseRes = exp.run("overlap80");
+  const baseAud = runLeakageAudit(baseRes);
+  const flipTrial = exp.flipTrial("overlap80", 64);
+
+  // Clean baseline + exclusion audit record (also used when flip is paused under exclusion)
+  const evAudit = buildEvidence(exp, baseRes, {
+    audit: baseAud,
+    schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
+    datasetMode: "synthetic",
+    labelMode: "coin-flip",
+  });
+  assert.equal(evAudit.correctCount, 64);
+  assert.equal(evAudit.flippedTrainIndex, null);
+  assert.equal(evAudit.audit.baselineCorrect, 64);
+  assert.equal(evAudit.audit.excludedCorrect, 35);
+  assert.equal(evAudit.audit.placeboCorrect, 64);
+  assert.equal(evAudit.audit.changedCount, 29);
+  const auditReplay = replayEvidence(parseEvidenceText(JSON.stringify(evAudit)));
+  assert.equal(auditReplay.ok, true);
+  assert.equal(auditReplay.summary.auditSummary.excludedCorrect, 35);
+
+  // Flipped #65 record (after restoring baseline with flip active)
+  const evFlip = buildEvidence(exp, flipTrial.after, {
+    forecast: flipTrial.forecast,
+    actualChanged: flipTrial.actualChanged,
+    audit: null,
+    schemaVersion: EVIDENCE_V3_SCHEMA_VERSION,
+    datasetMode: "synthetic",
+    labelMode: "coin-flip",
+  });
+  assert.equal(evFlip.correctCount, 63);
+  assert.equal(evFlip.flippedTrainIndex, 64);
+  assert.equal(evFlip.audit, null);
+  const flipReplay = replayEvidence(parseEvidenceText(JSON.stringify(evFlip)));
+  assert.equal(flipReplay.ok, true);
+  assert.equal(flipReplay.summary.correctCount, 63);
+
+  // Tampering excludedPredictions or excludedCorrect fails verification with exact field/index
+  const badPred = clone(evAudit);
+  badPred.audit.excludedPredictions[5] = 1 - badPred.audit.excludedPredictions[5];
+  const badPredOut = replayEvidence(badPred);
+  assert.equal(badPredOut.ok, false);
+  assert.equal(badPredOut.field, "audit.excludedPredictions");
+  assert.equal(badPredOut.index, 5);
+
+  const badCorrect = clone(evAudit);
+  badCorrect.audit.excludedCorrect = 36;
+  const badCorrectOut = replayEvidence(badCorrect);
+  assert.equal(badCorrectOut.ok, false);
+  assert.equal(badCorrectOut.field, "audit.excludedCorrect");
+});
