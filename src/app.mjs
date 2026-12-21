@@ -34,6 +34,7 @@ import {
   drawAuditChart,
   drawCrop,
   drawHistogram,
+  drawOriginalSatellitePatch,
   drawRandomizationChart,
   drawSourceStrip,
 } from "./charts.mjs";
@@ -48,10 +49,10 @@ import {
   formatClearedFlipNotice,
   formatCount,
   formatPercent,
-  GUIDED_PRESETS,
   heroCopyForRun,
   histogramChartModel,
   nextChangedTestIndex,
+  normalizeStage,
   parseQuery,
   pickUnusedTrainRow,
   validateSeedInput,
@@ -60,8 +61,35 @@ import {
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  labModeTabs: $("labModeTabs"),
-  labModeBanner: $("labModeBanner"),
+  brandHomeLink: $("brandHomeLink"),
+  expDatasetSelect: $("expDatasetSelect"),
+  expOverlapSelect: $("expOverlapSelect"),
+  flowModeOverviewBtn: $("flowModeOverviewBtn"),
+  flowModeFocusBtn: $("flowModeFocusBtn"),
+  flowOverviewWrap: $("flowOverviewWrap"),
+  flowFocusWrap: $("flowFocusWrap"),
+  flowStageHint: $("flowStageHint"),
+  focusSwipeArea: $("focusSwipeArea"),
+  focusTrainCanvas: $("focusTrainCanvas"),
+  focusTestCanvas: $("focusTestCanvas"),
+  focusTrainRole: $("focusTrainRole"),
+  focusTestRole: $("focusTestRole"),
+  focusTrainTitle: $("focusTrainTitle"),
+  focusTrainMeta: $("focusTrainMeta"),
+  focusTestTitle: $("focusTestTitle"),
+  focusTestMeta: $("focusTestMeta"),
+  focusOverlapPill: $("focusOverlapPill"),
+  focusOrigWrap: $("focusOrigWrap"),
+  focusOrigCanvas: $("focusOrigCanvas"),
+  focusOrigMeta: $("focusOrigMeta"),
+  focusPrevBtn: $("focusPrevBtn"),
+  focusNextBtn: $("focusNextBtn"),
+  focusCounter: $("focusCounter"),
+  focusInspectBtn: $("focusInspectBtn"),
+  outcomeWhyBtn: $("outcomeWhyBtn"),
+  outcomeEvidenceBtn: $("outcomeEvidenceBtn"),
+  howItWorksLink: $("howItWorksLink"),
+  backToExpBtn: $("backToExpBtn"),
   customImageDropZone: $("customImageDropZone"),
   customImageBtn: $("customImageBtn"),
   customImageInput: $("customImageInput"),
@@ -69,15 +97,11 @@ const els = {
   heroScoreLine: $("heroScoreLine"),
   heroQuestion: $("heroQuestion"),
   investigateBtn: $("investigateBtn"),
-  findingRandomBtn: $("findingRandomBtn"),
-  findingZeroBtn: $("findingZeroBtn"),
-  findingReversalBtn: $("findingReversalBtn"),
   chartLightbox: $("chartLightbox"),
   lightboxTitle: $("lightboxTitle"),
   lightboxCloseBtn: $("lightboxCloseBtn"),
   lightboxScroll: $("lightboxScroll"),
   lightboxCanvas: $("lightboxCanvas"),
-  presetRow: $("presetRow"),
   challengeAccA: $("challengeAccA"),
   challengeAccB: $("challengeAccB"),
   trustModelABtn: $("trustModelABtn"),
@@ -134,6 +158,9 @@ const els = {
   trainCanvas: $("trainCanvas"),
   testCaption: $("testCaption"),
   trainCaption: $("trainCaption"),
+  origPatchBlock: $("origPatchBlock"),
+  origPatchCanvas: $("origPatchCanvas"),
+  origPatchCaption: $("origPatchCaption"),
   sourceCanvas: $("sourceCanvas"),
   sourceCaption: $("sourceCaption"),
   histCanvas: $("histCanvas"),
@@ -178,6 +205,10 @@ const els = {
   copyLinkStatus: $("copyLinkStatus"),
   importInput: $("importInput"),
   importResult: $("importResult"),
+  splitDropZone: $("splitDropZone"),
+  auditResultsWrap: $("auditResultsWrap"),
+  auditVerdictTitle: $("auditVerdictTitle"),
+  manualCsvDetails: $("manualCsvDetails"),
   loadLeakySplitBtn: $("loadLeakySplitBtn"),
   loadCleanSplitBtn: $("loadCleanSplitBtn"),
   runSplitAuditBtn: $("runSplitAuditBtn"),
@@ -193,11 +224,23 @@ const els = {
   applyGroupSplitBtn: $("applyGroupSplitBtn"),
   downloadGroupSplitBtn: $("downloadGroupSplitBtn"),
   downloadLockedDropBtn: $("downloadLockedDropBtn"),
+  nestedRepro: $("nestedRepro"),
+  nestedRand: $("nestedRand"),
+  nestedZeroTheory: $("nestedZeroTheory"),
+  nestedStress: $("nestedStress"),
+  nestedBootstrap: $("nestedBootstrap"),
+  studySensitivity: $("studySensitivity"),
+  auditPanelDetails: $("auditPanelDetails"),
+  evidenceProtocolDetails: $("evidenceProtocolDetails"),
+  method04: $("method-04"),
 };
 
 const state = {
   mode: "synthetic", // "synthetic" | "satellite" | "custom"
-  stage: "explore", // "explore" | "investigate" | "repair" | "all"
+  stage: "experiment", // "experiment" | "evidence" | "audit" | "methodology" | "investigate"
+  study: "random-labels", // "random-labels" | "zero-overlap" | "leaderboard" | "sensitivity"
+  flowViewMode: typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(max-width: 640px)").matches ? "focus" : "overview",
+  flowExcluded: false,
   conditionId: "overlap80",
   selectedTest: 0,
   gridView: "accuracy",
@@ -349,12 +392,13 @@ function clearCanvasToWhite(canvas) {
 }
 
 function renderModeChrome() {
-  els.labModeTabs.querySelectorAll("button").forEach((btn) => {
-    btn.setAttribute("aria-pressed", String(btn.dataset.mode === state.mode));
-  });
+  if (els.expDatasetSelect) els.expDatasetSelect.value = state.mode;
+  if (els.expOverlapSelect) {
+    els.expOverlapSelect.value = state.conditionId;
+    els.expOverlapSelect.disabled = isCustomEmpty();
+  }
 
   const isSynth = state.mode === "synthetic";
-  const isSat = state.mode === "satellite";
   const isCustom = state.mode === "custom";
 
   els.customImageDropZone.hidden = !isCustom;
@@ -389,25 +433,80 @@ function renderModeChrome() {
   els.evidenceModeNote.textContent = isCustom
     ? "Custom-image Evidence V3 stores only a pixel digest (never your private photo bytes). Re-select the same local image when verifying."
     : "";
+}
 
-  if (isSynth) {
-    els.labModeBanner.textContent =
-      "Deterministic synthetic imagery (192 × 20×10 sources, pure coin-flip labels). Supports V1/V2/V3 replayable evidence and 100-seed reproduction.";
-  } else if (isSat) {
-    els.labModeBanner.textContent =
-      `${REAL_SATELLITE_META.sourceCount} real ${REAL_SATELLITE_META.dataset} patches · ${REAL_SATELLITE_META.license} · Quantizer: ${REAL_SATELLITE_META.quantizer}. Offline V3 evidence replay supported; coin-flip labels are separate from the 10-class land-cover experiment.`;
-  } else {
-    els.labModeBanner.textContent = customImageName
-      ? `Showing "${customImageName}" sliced into 192 non-overlapping regional strips (processed locally in your browser; never uploaded). Regions from a single photo are not independent scenes.`
-      : "Upload a real PNG, JPG or WebP photo below to slice it into 192 regional strips locally in your browser.";
+function renderFocusView() {
+  const isFocus = state.flowViewMode === "focus";
+  if (els.flowModeOverviewBtn) els.flowModeOverviewBtn.setAttribute("aria-pressed", String(!isFocus));
+  if (els.flowModeFocusBtn) els.flowModeFocusBtn.setAttribute("aria-pressed", String(isFocus));
+  if (els.flowOverviewWrap) els.flowOverviewWrap.hidden = isFocus;
+  if (els.flowFocusWrap) els.flowFocusWrap.hidden = !isFocus;
+
+  if (!isFocus) return;
+  if (isCustomEmpty() || !baselineResult || !baselineAudit) {
+    els.focusCounter.textContent = "—";
+    els.focusTrainTitle.textContent = "Awaiting image";
+    els.focusTestTitle.textContent = "Awaiting image";
+    els.focusTrainMeta.textContent = "";
+    els.focusTestMeta.textContent = "";
+    els.focusOverlapPill.textContent = "—";
+    els.focusOrigWrap.hidden = true;
+    els.focusSwipeArea.classList.remove("has-orig");
+    clearCanvasToWhite(els.focusTrainCanvas);
+    clearCanvasToWhite(els.focusTestCanvas);
+    els.focusPrevBtn.disabled = true;
+    els.focusNextBtn.disabled = true;
+    els.focusInspectBtn.disabled = true;
+    return;
+  }
+
+  els.focusPrevBtn.disabled = false;
+  els.focusNextBtn.disabled = false;
+  els.focusInspectBtn.disabled = false;
+
+  const model = buildInspectorModel(baselineResult, state.selectedTest);
+  const auditRow = baselineAudit.rows[state.selectedTest];
+  const showingExcl = state.flowExcluded && auditRow;
+  const activeTrainIdx = showingExcl ? auditRow.excludedNeighbour : model.chosenIndex;
+  const activeTrain = baselineResult.train[activeTrainIdx];
+  const sameSrc = activeTrain.sourceId === model.testEntry.sourceId;
+  const sharedPx = sameSrc ? model.sharedPixelsWithChosen : 0;
+
+  drawCrop(els.focusTrainCanvas, activeTrain.pixels, activeTrain.rgb || null);
+  drawCrop(els.focusTestCanvas, model.testEntry.pixels, model.testEntry.rgb || null);
+
+  els.focusTrainRole.textContent = showingExcl ? "NEW NEIGHBOUR" : "TRAIN";
+  els.focusTrainTitle.textContent = `Crop #${activeTrainIdx + 1}`;
+  els.focusTrainMeta.textContent = `Source #${activeTrain.sourceId + 1} · label ${baselineResult.trainLabels[activeTrainIdx]}`;
+  els.focusTestTitle.textContent = `Test #${state.selectedTest + 1}`;
+  els.focusTestMeta.textContent = `Source #${model.testEntry.sourceId + 1} · label ${model.testLabel}`;
+
+  els.focusOverlapPill.textContent = sameSrc
+    ? `Same source · ${sharedPx} px shared`
+    : "Different source";
+  els.focusOverlapPill.classList.toggle("is-disjoint", !sameSrc);
+  els.focusCounter.textContent = `${state.selectedTest + 1} / 64`;
+
+  const showOrig = state.mode === "satellite";
+  els.focusOrigWrap.hidden = !showOrig;
+  els.focusSwipeArea.classList.toggle("has-orig", showOrig);
+  if (showOrig) {
+    const focusModel = { ...model, chosenEntry: activeTrain };
+    drawOriginalSatellitePatch(
+      els.focusOrigCanvas,
+      model.testEntry.sourceId,
+      focusModel,
+      experiment.sources,
+      () => renderFocusView(),
+    );
+    els.focusOrigMeta.textContent = model.testEntry.className
+      ? `${model.testEntry.className} (64×64)`
+      : "Original 64×64 patch";
   }
 }
 
 function renderRealVsSynth() {
-  if (state.mode !== "satellite") {
-    els.realVsSynthCard.hidden = true;
-    return;
-  }
+  if (state.stage !== "evidence" || !els.nestedZeroTheory?.open) return;
   if (!cachedRealVsSynth) {
     const real = runRealSatelliteBenchmark({ labelSeed: 1, rounds: 1000 });
     const synthExp = createExperiment({ pixelSeed: 1, labelRound: 0 });
@@ -425,56 +524,46 @@ function renderRealVsSynth() {
     cachedRealVsSynth = { real: real.rows, synth: synthRows };
   }
 
-  const activeRealRow = cachedRealVsSynth.real.find((r) => r.conditionId === state.conditionId);
-  if (activeRealRow && baselineResult && baselineAudit) {
-    const flipTag = state.flipTrainIndex !== null ? " · clean baseline" : "";
-    const singleBox = el("div", "round-compare-box");
-    singleBox.append(
-      el("span", "round-compare-label", `Active label round (Round ${experiment.labelRound + 1} · 64 tiles${flipTag})`),
-      el(
-        "strong",
-        "round-compare-value",
-        `Baseline ${formatPercent(baselineResult.correctCount, 64)} (${baselineResult.correctCount}/64) → Excluded ${formatPercent(baselineAudit.excludedCorrect, 64)} (${baselineAudit.excludedCorrect}/64)`,
-      ),
-      el(
-        "span",
-        "round-compare-meta",
-        `Placebo ${formatPercent(baselineAudit.placeboCorrect, 64)} (${baselineAudit.placeboCorrect}/64). One random coin-flip draw on 64 tiles fluctuates around the mean (±6.3 pp SD).`,
-      ),
-    );
-    const meanBox = el("div", "round-compare-box round-compare-box-mean");
-    meanBox.append(
-      el("span", "round-compare-label", "1,000 coin-flip rounds mean (same fixed crops)"),
-      el(
-        "strong",
-        "round-compare-value",
-        `Baseline ${activeRealRow.baselinePct}% → Excluded ${activeRealRow.excludedPct}%`,
-      ),
-      el(
-        "span",
-        "round-compare-meta",
-        `Placebo ${activeRealRow.placeboPct}% · -${activeRealRow.dropPP.toFixed(2)} pp drop · ${activeRealRow.sameSourceCount}/64 same-source neighbours. Crops and nearest neighbours stay identical across all 1,000 draws.`,
-      ),
-    );
-    els.realRoundCompare.replaceChildren(singleBox, meanBox);
-  }
-
-  els.realZeroOnlyBtn.hidden = state.conditionId === "overlap0";
-  els.inspectRealZeroBtn.textContent =
-    state.conditionId === "overlap0"
-      ? "Inspect next leaking 0%-overlap tile →"
-      : "Inspect leaking 0%-overlap tile →";
+  const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: 0 });
+  const sat0 = satExp.run("overlap0");
+  const sat0Audit = runLeakageAudit(sat0);
+  const singleBox = el("div", "round-compare-box");
+  singleBox.append(
+    el("span", "round-compare-label", "Sentinel-2 round 1 · 0% overlap (64 tiles)"),
+    el(
+      "strong",
+      "round-compare-value",
+      `Baseline ${formatPercent(sat0.correctCount, 64)} (${sat0.correctCount}/64) → Excluded ${formatPercent(sat0Audit.excludedCorrect, 64)} (${sat0Audit.excludedCorrect}/64)`,
+    ),
+    el("span", "round-compare-meta", `${sat0.sameSourceCount}/64 same-source neighbours despite zero shared pixels.`),
+  );
+  const real0 = cachedRealVsSynth.real.find((r) => r.conditionId === "overlap0");
+  const meanBox = el("div", "round-compare-box round-compare-box-mean");
+  meanBox.append(
+    el("span", "round-compare-label", "1,000 coin-flip rounds mean · 0% overlap"),
+    el(
+      "strong",
+      "round-compare-value",
+      `Baseline ${real0.baselinePct}% → Excluded ${real0.excludedPct}%`,
+    ),
+    el(
+      "span",
+      "round-compare-meta",
+      `Placebo ${real0.placeboPct}% · −${real0.dropPP.toFixed(2)} pp drop · neighbours stay identical across all 1,000 draws.`,
+    ),
+  );
+  els.realRoundCompare.replaceChildren(singleBox, meanBox);
 
   const table = el("table", "live-table");
   const thead = el("thead");
   const hr = el("tr");
   for (const h of [
     "Condition",
-    "Synthetic (seed 1) baseline",
+    "Synthetic baseline",
     "Synthetic excluded",
-    "Real Sentinel-2 baseline",
-    "Real Sentinel-2 excluded",
-    "Real placebo",
+    "Sentinel-2 baseline",
+    "Sentinel-2 excluded",
+    "Sentinel-2 placebo",
   ]) {
     hr.append(el("th", "", h));
   }
@@ -483,7 +572,7 @@ function renderRealVsSynth() {
   for (let i = 0; i < CONDITIONS.length; i++) {
     const s = cachedRealVsSynth.synth[i];
     const r = cachedRealVsSynth.real[i];
-    const tr = el("tr", r.conditionId === state.conditionId ? "is-active-row" : "");
+    const tr = el("tr", r.conditionId === "overlap0" ? "is-active-row" : "");
     tr.append(
       el("td", "", r.label),
       el("td", "", `${s.baselinePct}%`),
@@ -496,7 +585,6 @@ function renderRealVsSynth() {
   }
   table.append(thead, tbody);
   els.realVsSynthTableWrap.replaceChildren(table);
-  els.realVsSynthCard.hidden = false;
 }
 
 function renderHero() {
@@ -645,6 +733,23 @@ function renderInspector() {
     `Train #${model.chosenIndex + 1} · source #${model.chosenEntry.sourceId + 1} · label ${model.chosenLabel}` +
     (model.chosenLabelFlipped ? " (flipped by you)" : "") +
     sourceTagForEntry(model.chosenEntry);
+
+  const showOrig = state.mode === "satellite";
+  if (els.origPatchBlock && els.origPatchCanvas) {
+    els.origPatchBlock.hidden = !showOrig;
+    if (showOrig) {
+      drawOriginalSatellitePatch(
+        els.origPatchCanvas,
+        model.testEntry.sourceId,
+        model,
+        experiment.sources,
+        () => renderInspector(),
+      );
+      els.origPatchCaption.textContent =
+        `Authentic 64×64 EuroSAT patch (${model.testEntry.filename || "Sentinel-2"}). Bright band marks the centered 64×32 strip downsampled to 20×10 for the model. Blue = test crop, red = train crop.`;
+    }
+  }
+
   drawSourceStrip(els.sourceCanvas, experiment.sources, model);
 
   const histModel = histogramChartModel(model.testEntry.pixels, model.chosenEntry.pixels);
@@ -902,12 +1007,12 @@ function buildCompareBars() {
 }
 
 function renderRandomization({ forceDraw = false } = {}) {
-  const stageVisible = state.stage === "repair" || state.stage === "all";
+  const stageVisible = state.stage === "evidence" && Boolean(els.nestedRand?.open);
   if (isCustomEmpty()) {
     els.randSummary.textContent =
-      "Upload a photo above to run 1,000 fresh coin-flip label rounds on your own image.";
+      "Upload a photo in Experiment mode to run 1,000 fresh coin-flip label rounds on your own image.";
     if (forceDraw || stageVisible) {
-      drawRandomizationChart(els.randCanvas, null, "Upload a photo above to plot label randomization.");
+      drawRandomizationChart(els.randCanvas, null, "Upload a photo in Experiment mode to plot label randomization.");
     }
     return;
   }
@@ -990,6 +1095,7 @@ function renderEmptyCustomView() {
 
   renderModeChrome();
   renderRealVsSynth();
+  renderFocusView();
 
   els.heroScoreLine.textContent = "Upload a photo to run.";
   els.heroQuestion.textContent =
@@ -1025,6 +1131,7 @@ function renderEmptyCustomView() {
   );
 
   els.inspectorTitle.textContent = "Upload a photo above to inspect tiles";
+  if (els.origPatchBlock) els.origPatchBlock.hidden = true;
   clearCanvasToWhite(els.testCanvas);
   clearCanvasToWhite(els.trainCanvas);
   clearCanvasToWhite(els.sourceCanvas);
@@ -1066,7 +1173,7 @@ function renderEmptyCustomView() {
     unseenResult: null,
   });
   renderRandomization();
-  if (state.stage === "repair" || state.stage === "all") {
+  if (state.stage === "evidence" && els.nestedRepro?.open) {
     drawAuditChart(els.auditChartCanvas, latestBatchSummary);
   }
   syncUrl();
@@ -1090,6 +1197,7 @@ function renderAll() {
   renderRealVsSynth();
   renderHero();
   renderAuditPanel(baselineAudit);
+  renderFocusView();
 
   els.labelRoundNote.textContent =
     `Label round ${experiment.labelRound + 1}. Images and neighbour choices do not change — only the answers do.`;
@@ -1135,6 +1243,7 @@ function renderAll() {
     labelRound: experiment.labelRound,
     selectedTest: state.selectedTest,
     flipTrainIndex: state.flipTrainIndex,
+    currentCorrectCount: currentResult.correctCount,
     challengeChoice: state.challengeChoice,
     baselineResult,
     baselineAudit,
@@ -1144,15 +1253,18 @@ function renderAll() {
     unseenResult: getCachedBaseline("unseen"),
   });
   renderRandomization();
-  if (state.stage === "repair" || state.stage === "all") {
+  if (state.stage === "evidence" && els.nestedRepro?.open) {
     drawAuditChart(els.auditChartCanvas, latestBatchSummary);
   }
   syncUrl();
 }
 
-function setStage(nextStage) {
-  if (!["explore", "investigate", "repair", "all"].includes(nextStage)) return;
-  state.stage = nextStage;
+function setStage(nextStage, { study = null } = {}) {
+  state.stage = normalizeStage(nextStage);
+  if (state.stage === "evidence" && study) {
+    state.study = study;
+    labPanels.openStudy(study);
+  }
   renderAll();
 }
 
@@ -1160,7 +1272,6 @@ function switchMode(nextMode) {
   if (nextMode !== "synthetic" && nextMode !== "satellite" && nextMode !== "custom") return;
   customImageLoadToken += 1;
   importFileToken += 1;
-  labPanels.closeTour();
   state.mode = nextMode;
   clearFlipState();
   clearSeedError();
@@ -1191,6 +1302,7 @@ function selectTest(index, { focus = false } = {}) {
   state.pendingTrainIndex = null;
   updateSelectionClasses();
   renderInspector();
+  renderFocusView();
   highlightAffected();
   labPanels.setSelectedTile(index);
   syncUrl();
@@ -1258,7 +1370,6 @@ function loadExperiment({
 }
 
 function applyPreset(preset) {
-  labPanels.closeTour();
   let flipTrainIndex = preset.flipTrainIndex ?? null;
   if (preset.flipUnused) {
     const tempExp =
@@ -1291,6 +1402,7 @@ function syncUrl() {
     flipTrainIndex: state.flipTrainIndex,
     view: state.gridView,
     stage: state.stage,
+    study: state.stage === "evidence" ? state.study : null,
   });
   const { pathname, search, hash } = window.location;
   const next = `${pathname}${query}${hash}`;
@@ -1327,9 +1439,102 @@ function renderImportStatus(badgeClass, badgeText, nodes) {
   els.importResult.replaceChildren(badge, document.createTextNode(" "), ...nodes);
 }
 
-els.labModeTabs.querySelectorAll("button").forEach((btn) => {
-  btn.addEventListener("click", () => switchMode(btn.dataset.mode));
-});
+if (els.brandHomeLink) {
+  els.brandHomeLink.addEventListener("click", () => {
+    setStage("experiment");
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo({ top: 0 });
+    }
+  });
+}
+if (els.expDatasetSelect) {
+  els.expDatasetSelect.addEventListener("change", () => switchMode(els.expDatasetSelect.value));
+}
+if (els.expOverlapSelect) {
+  els.expOverlapSelect.addEventListener("change", () => setCondition(els.expOverlapSelect.value));
+}
+if (els.flowModeOverviewBtn) {
+  els.flowModeOverviewBtn.addEventListener("click", () => {
+    state.flowViewMode = "overview";
+    renderFocusView();
+    labPanels.redrawCharts();
+  });
+}
+if (els.flowModeFocusBtn) {
+  els.flowModeFocusBtn.addEventListener("click", () => {
+    state.flowViewMode = "focus";
+    renderFocusView();
+  });
+}
+if (els.focusPrevBtn) {
+  els.focusPrevBtn.addEventListener("click", () => selectTest((state.selectedTest + 63) % 64));
+}
+if (els.focusNextBtn) {
+  els.focusNextBtn.addEventListener("click", () => selectTest((state.selectedTest + 1) % 64));
+}
+if (els.focusInspectBtn) {
+  els.focusInspectBtn.addEventListener("click", () => {
+    setStage("investigate");
+    selectTest(state.selectedTest, { focus: true });
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo({ top: 0 });
+    }
+  });
+}
+if (els.focusSwipeArea) {
+  let touchStartX = null;
+  els.focusSwipeArea.addEventListener("touchstart", (e) => {
+    touchStartX = e.changedTouches?.[0]?.clientX ?? null;
+  }, { passive: true });
+  els.focusSwipeArea.addEventListener("touchend", (e) => {
+    if (touchStartX === null) return;
+    const endX = e.changedTouches?.[0]?.clientX ?? null;
+    if (endX !== null) {
+      const dx = endX - touchStartX;
+      if (dx > 40) selectTest((state.selectedTest + 63) % 64);
+      else if (dx < -40) selectTest((state.selectedTest + 1) % 64);
+    }
+    touchStartX = null;
+  }, { passive: true });
+}
+if (els.outcomeWhyBtn) {
+  els.outcomeWhyBtn.addEventListener("click", () => {
+    setStage("methodology");
+    if (els.method04) {
+      els.method04.open = true;
+      scrollSmooth(els.method04);
+    }
+  });
+}
+if (els.outcomeEvidenceBtn) {
+  els.outcomeEvidenceBtn.addEventListener("click", () => {
+    setStage("evidence", { study: "random-labels" });
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo({ top: 0 });
+    }
+  });
+}
+if (els.howItWorksLink) {
+  els.howItWorksLink.addEventListener("click", () => {
+    setStage("methodology");
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo({ top: 0 });
+    }
+  });
+}
+if (els.backToExpBtn) {
+  els.backToExpBtn.addEventListener("click", () => {
+    setStage("experiment");
+    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo({ top: 0 });
+    }
+  });
+}
+if (els.nestedZeroTheory) {
+  els.nestedZeroTheory.addEventListener("toggle", () => {
+    if (els.nestedZeroTheory.open) renderRealVsSynth();
+  });
+}
 
 async function handleCustomImageFile(file) {
   if (!file) return;
@@ -1456,7 +1661,6 @@ els.inspectModelCBtn.addEventListener("click", () => {
 });
 
 els.investigateBtn.addEventListener("click", () => {
-  labPanels.closeTour();
   if (isCustomEmpty()) {
     els.customImageDropZone.scrollIntoView({ behavior: "smooth", block: "center" });
     els.customImageBtn.focus();
@@ -1464,50 +1668,48 @@ els.investigateBtn.addEventListener("click", () => {
   }
   state.stage = "investigate";
   renderAll();
-  els.auditPanel.scrollIntoView({ behavior: "smooth", block: "start" });
-  els.auditPanel.focus({ preventScroll: true });
+  if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+    window.scrollTo({ top: 0 });
+  }
 });
 
 els.inspectRealZeroBtn.addEventListener("click", () => {
-  labPanels.closeTour();
-  if (state.mode !== "satellite" || state.conditionId !== "overlap0") {
-    const nextRound = state.mode === "satellite" ? experiment.labelRound : 0;
-    const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: nextRound });
-    const satRes = satExp.run("overlap0");
-    const satAudit = runLeakageAudit(satRes);
-    const leakingTile = firstLeakingTestIndex(satRes, satAudit);
-    loadExperiment({
-      mode: "satellite",
-      pixelSeed: 1,
-      labelRound: nextRound,
-      conditionId: "overlap0",
-      selectedTest: leakingTile,
-      flipTrainIndex: null,
-      view: "attribution",
-    });
-    state.stage = "investigate";
-    renderAll();
-  } else {
-    state.stage = "investigate";
-    renderAll();
-    const next =
-      nextChangedTestIndex(baselineAudit, state.selectedTest) ??
-      firstLeakingTestIndex(baselineResult, baselineAudit);
-    selectTest(next, { focus: true });
-  }
+  const nextRound = state.mode === "satellite" ? experiment.labelRound : 0;
+  const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: nextRound });
+  const satRes = satExp.run("overlap0");
+  const satAudit = runLeakageAudit(satRes);
+  const leakingTile = firstLeakingTestIndex(satRes, satAudit);
+  loadExperiment({
+    mode: "satellite",
+    pixelSeed: 1,
+    labelRound: nextRound,
+    conditionId: "overlap0",
+    selectedTest: leakingTile,
+    flipTrainIndex: null,
+    view: "attribution",
+  });
+  state.stage = "investigate";
+  renderAll();
   labPanels.markDetectiveStep("inspect");
   els.inspectorPanel.scrollIntoView({ behavior: "smooth", block: "start" });
 });
 
-els.realZeroOnlyBtn.addEventListener("click", () => setCondition("overlap0"));
-
-for (const preset of GUIDED_PRESETS) {
-  const btn = el("button", "btn preset-btn", preset.label);
-  btn.type = "button";
-  btn.dataset.presetId = preset.id;
-  btn.addEventListener("click", () => applyPreset(preset));
-  els.presetRow.appendChild(btn);
-}
+els.realZeroOnlyBtn.addEventListener("click", () => {
+  loadExperiment({
+    mode: "satellite",
+    pixelSeed: 1,
+    labelRound: 0,
+    conditionId: "overlap0",
+    selectedTest: 0,
+    flipTrainIndex: null,
+    view: "accuracy",
+  });
+  state.stage = "experiment";
+  renderAll();
+  if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+    window.scrollTo({ top: 0 });
+  }
+});
 
 els.inspectAffectedBtn.addEventListener("click", () => {
   if (isCustomEmpty() || !baselineAudit) return;
@@ -2050,6 +2252,7 @@ function clearSplitAuditError() {
 function showSplitAuditError(message) {
   els.splitAuditError.textContent = message;
   els.splitAuditError.hidden = false;
+  if (els.auditResultsWrap) els.auditResultsWrap.hidden = true;
   els.splitAuditMetrics.replaceChildren();
   els.splitSourceBreakdown.replaceChildren();
   els.splitAuditPairs.replaceChildren();
@@ -2081,6 +2284,11 @@ function runCustomSplitAudit() {
 
   const report = repair.before;
   latestRepair = repair;
+  if (els.auditResultsWrap) els.auditResultsWrap.hidden = false;
+  if (els.auditVerdictTitle) {
+    els.auditVerdictTitle.textContent =
+      report.sharedSourceTestCount > 0 ? "Potential leakage detected" : "No shared sources detected";
+  }
 
   const metricCard = (label, value) => {
     const card = el("div", "split-metric");
@@ -2207,6 +2415,7 @@ els.splitAuditInput.addEventListener("input", () => {
     return;
   }
   latestRepair = null;
+  if (els.auditResultsWrap) els.auditResultsWrap.hidden = true;
   els.splitRepairPanel.hidden = true;
   els.splitRepairCards.replaceChildren();
   els.splitAuditMetrics.replaceChildren();
@@ -2221,13 +2430,7 @@ els.splitAuditInput.addEventListener("input", () => {
   );
 });
 
-els.uploadSplitBtn.addEventListener("click", () => {
-  els.splitAuditFile.click();
-});
-
-els.splitAuditFile.addEventListener("change", async () => {
-  const file = els.splitAuditFile.files && els.splitAuditFile.files[0];
-  els.splitAuditFile.value = "";
+async function handleSplitAuditFile(file) {
   if (!file) return;
   const token = ++splitAuditToken;
   if (file.size > SPLIT_AUDIT_MAX_BYTES) {
@@ -2245,6 +2448,32 @@ els.splitAuditFile.addEventListener("change", async () => {
     if (token !== splitAuditToken) return;
     showSplitAuditError(`Could not read split file: ${err.message}`);
   }
+}
+
+if (els.splitDropZone) {
+  els.splitDropZone.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    els.splitDropZone.classList.add("dragover");
+  });
+  els.splitDropZone.addEventListener("dragleave", () => {
+    els.splitDropZone.classList.remove("dragover");
+  });
+  els.splitDropZone.addEventListener("drop", (e) => {
+    e.preventDefault();
+    els.splitDropZone.classList.remove("dragover");
+    const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) handleSplitAuditFile(file);
+  });
+}
+
+els.uploadSplitBtn.addEventListener("click", () => {
+  els.splitAuditFile.click();
+});
+
+els.splitAuditFile.addEventListener("change", async () => {
+  const file = els.splitAuditFile.files && els.splitAuditFile.files[0];
+  els.splitAuditFile.value = "";
+  if (file) await handleSplitAuditFile(file);
 });
 
 els.applyGroupSplitBtn.addEventListener("click", () => {
@@ -2277,42 +2506,24 @@ const labPanels = createLabPanels(document, {
   onSelectStage(nextStage) {
     setStage(nextStage);
   },
-  onApplyTourStep(step) {
-    state.stage = step.stage;
-    loadExperiment({
-      mode: step.mode,
-      pixelSeed: 1,
-      labelRound: 0,
-      conditionId: step.conditionId,
-      selectedTest: 0,
-      flipTrainIndex: null,
-      view: step.view,
-    });
-    renderAll();
-  },
-  onResetAll() {
-    state.stage = "explore";
-    state.challengeChoice = null;
-    state.randActive = false;
-    loadExperiment({
-      mode: "synthetic",
-      pixelSeed: 1,
-      labelRound: 0,
-      conditionId: "overlap80",
-      selectedTest: 0,
-      flipTrainIndex: null,
-      view: "accuracy",
-    });
-    renderAll();
-    if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
-      const reduced =
-        typeof window.matchMedia === "function" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+  onStudyToggle(studyId, isOpen) {
+    if (isOpen) {
+      state.study = studyId;
+      syncUrl();
     }
+  },
+  onFlowExcludedChange(excluded) {
+    state.flowExcluded = excluded;
+    renderFocusView();
   },
   onSelectTileFromFlow(index) {
     selectTest(index);
+  },
+  onFocusTileFromFlow(index) {
+    state.selectedTest = index;
+    state.flowViewMode = "focus";
+    renderFocusView();
+    syncUrl();
   },
   onInspectTileFromFlow(index) {
     state.stage = "investigate";
@@ -2320,14 +2531,32 @@ const labPanels = createLabPanels(document, {
     selectTest(index, { focus: true });
     els.inspectorPanel.scrollIntoView({ behavior: "smooth", block: "start" });
   },
+  onRedrawRepro() {
+    drawAuditChart(els.auditChartCanvas, latestBatchSummary);
+  },
+  onRedrawRand() {
+    renderRandomization({ forceDraw: true });
+  },
 });
 
 const initial = parseQuery(window.location.search);
-state.stage =
-  initial.stage ??
-  (initial.flipTrainIndex !== undefined || initial.test !== undefined || initial.view === "attribution"
-    ? "investigate"
-    : "explore");
+const methodHash = window.location.hash;
+const isMethodHash = /^#method-(0[1-9]|10)$/.test(methodHash);
+state.stage = isMethodHash
+  ? "methodology"
+  : initial.stage
+    ? normalizeStage(initial.stage)
+    : initial.flipTrainIndex !== undefined
+      ? "investigate"
+      : "experiment";
+if (initial.study) {
+  state.study = initial.study;
+  labPanels.openStudy(initial.study);
+}
+if (isMethodHash) {
+  const targetMethod = document.getElementById(methodHash.slice(1));
+  if (targetMethod) targetMethod.open = true;
+}
 loadExperiment({
   mode: initial.mode ?? "synthetic",
   pixelSeed: initial.seed ?? 1,
@@ -2338,7 +2567,10 @@ loadExperiment({
   view: initial.view ?? "accuracy",
 });
 renderAll();
-drawAuditChart(els.auditChartCanvas, latestBatchSummary);
+if (isMethodHash) {
+  const targetMethod = document.getElementById(methodHash.slice(1));
+  if (targetMethod) targetMethod.scrollIntoView({ block: "start" });
+}
 
 function scrollSmooth(targetEl) {
   if (!targetEl || typeof targetEl.scrollIntoView !== "function") return;
@@ -2348,52 +2580,6 @@ function scrollSmooth(targetEl) {
     window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   targetEl.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
 }
-
-const methodNavLink = $("methodNavLink");
-const methodDetails = $("methodDetails");
-if (methodNavLink && methodDetails) {
-  methodNavLink.addEventListener("click", (event) => {
-    event.preventDefault();
-    methodDetails.open = true;
-    scrollSmooth($("methodSection"));
-  });
-}
-
-els.findingRandomBtn.addEventListener("click", () => {
-  labPanels.closeTour();
-  state.stage = "explore";
-  loadExperiment({ mode: "synthetic", pixelSeed: 1, labelRound: 0, conditionId: "overlap80", selectedTest: 0, view: "attribution" });
-  renderAll();
-  scrollSmooth($("flowCard"));
-});
-
-els.findingZeroBtn.addEventListener("click", () => {
-  labPanels.closeTour();
-  const satExp = createRealSatelliteExperiment({ labelSeed: 1, labelRound: 0 });
-  const satRes = satExp.run("overlap0");
-  const satAudit = runLeakageAudit(satRes);
-  const leakingTile = firstLeakingTestIndex(satRes, satAudit);
-  state.stage = "explore";
-  loadExperiment({
-    mode: "satellite",
-    pixelSeed: 1,
-    labelRound: 0,
-    conditionId: "overlap0",
-    selectedTest: leakingTile,
-    flipTrainIndex: null,
-    view: "attribution",
-  });
-  renderAll();
-  scrollSmooth($("theoryCard"));
-});
-
-els.findingReversalBtn.addEventListener("click", () => {
-  labPanels.closeTour();
-  state.stage = "explore";
-  renderAll();
-  labPanels.renderRealLandCover();
-  scrollSmooth($("multiModelCard"));
-});
 
 function getLightboxFocusable() {
   return [...els.chartLightbox.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')];
@@ -2486,9 +2672,6 @@ document.addEventListener("keydown", (event) => {
   if (!els.chartLightbox.hidden) {
     event.preventDefault();
     closeLightbox();
-  } else if (labPanels.isTourOpen()) {
-    event.preventDefault();
-    labPanels.closeTour({ restoreFocus: true });
   }
 });
 
@@ -2510,7 +2693,7 @@ function wireSegmentedArrows(container) {
   });
 }
 
-for (const group of [els.labModeTabs, $("workspaceTabs"), els.conditionTabs, els.gridViewTabs]) {
+for (const group of [$("workspaceTabs"), els.conditionTabs, els.gridViewTabs]) {
   wireSegmentedArrows(group);
 }
 
@@ -2520,11 +2703,15 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(() => {
     resizeTimer = null;
     labPanels.redrawCharts();
-    drawAuditChart(els.auditChartCanvas, latestBatchSummary);
-    drawRandomizationChart(
-      els.randCanvas,
-      !isCustomEmpty() && state.randActive ? latestRandResult : null,
-      isCustomEmpty() ? "Upload a photo above to plot label randomization." : undefined,
-    );
+    if (state.stage === "evidence" && els.nestedRepro?.open) {
+      drawAuditChart(els.auditChartCanvas, latestBatchSummary);
+    }
+    if (state.stage === "evidence" && els.nestedRand?.open) {
+      drawRandomizationChart(
+        els.randCanvas,
+        !isCustomEmpty() && state.randActive ? latestRandResult : null,
+        isCustomEmpty() ? "Upload a photo in Experiment mode to plot label randomization." : undefined,
+      );
+    }
   }, 150);
 });

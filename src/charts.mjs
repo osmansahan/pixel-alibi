@@ -874,7 +874,7 @@ export function drawLeakageFlow(
 ) {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const { width, height, compact } = fitChartCanvas(canvas, 960, 320, { minMobileH: 330 });
+  const { width, height, compact } = fitChartCanvas(canvas, 960, 270, { minMobileH: 310 });
   if (!result || !audit) {
     ctx.fillStyle = COLORS.bg;
     ctx.fillRect(0, 0, width, height);
@@ -1505,7 +1505,7 @@ export function renderZeroOverlapSvg(
 ) {
   if (!container) return;
   const W = 680;
-  const H = 186;
+  const H = 198;
   const padL = 132;
   const padR = 64;
   const plotW = W - padL - padR;
@@ -1525,7 +1525,7 @@ export function renderZeroOverlapSvg(
     svg.append(
       svgEl("line", {
         x1: x,
-        y1: 28,
+        y1: 30,
         x2: x,
         y2: 146,
         stroke: pct === 50 ? COLORS.passive : COLORS.grid,
@@ -1536,7 +1536,7 @@ export function renderZeroOverlapSvg(
         "text",
         {
           x,
-          y: 168,
+          y: 166,
           "text-anchor": "middle",
           fill: COLORS.muted,
           "font-family": FONT_MONO,
@@ -1551,7 +1551,7 @@ export function renderZeroOverlapSvg(
       "text",
       {
         x: xFor(50),
-        y: 18,
+        y: 185,
         "text-anchor": "middle",
         fill: COLORS.muted,
         "font-family": FONT_SANS,
@@ -1565,8 +1565,8 @@ export function renderZeroOverlapSvg(
   svg.append(
     svgEl("circle", { cx: padL, cy: 14, r: 5, fill: COLORS.leak }),
     svgEl("text", { x: padL + 10, y: 18, fill: COLORS.inkSoft, "font-family": FONT_SANS, "font-size": 11.5 }, "Baseline"),
-    svgEl("circle", { cx: padL + 74, cy: 14, r: 5, fill: COLORS.clean }),
-    svgEl("text", { x: padL + 84, y: 18, fill: COLORS.inkSoft, "font-family": FONT_SANS, "font-size": 11.5 }, "Source excluded"),
+    svgEl("circle", { cx: padL + 78, cy: 14, r: 5, fill: COLORS.clean }),
+    svgEl("text", { x: padL + 88, y: 18, fill: COLORS.inkSoft, "font-family": FONT_SANS, "font-size": 11.5 }, "Source excluded"),
   );
 
   const items = [

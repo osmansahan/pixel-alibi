@@ -8,7 +8,7 @@ Imagine cutting a satellite image into tiles, then randomly splitting the tiles 
 
 Pixel Alibi lets you trace a prediction back to the training crop it copied, remove that crop and watch the prediction change. You can also check your own split for shared sources and download a repaired version.
 
-[Run locally](#run-locally) · [Audit your own split](#audit-your-own-split) · [Results](#results) · [Reproduce the experiments](#reproduce-the-experiments) · [Verify evidence](#verify-evidence)
+**[Try Pixel Alibi live](https://osmansahan.github.io/pixel-alibi/)** · [Run locally](#run-locally) · [Audit your own split](#audit-your-own-split) · [Results](#results) · [Reproduce the experiments](#reproduce-the-experiments) · [Verify evidence](#verify-evidence)
 
 ## Run locally
 
@@ -18,18 +18,18 @@ Use Node.js 18 or newer and a modern browser. From the repository root, run
 node scripts/serve.mjs
 ```
 
-Open **[http://localhost:4173/](http://localhost:4173/)** and select **Start guided tour**. The application uses browser modules, so open it through the server. All data and code ship with the repository. There is no package installation, build step or API key. Press Ctrl+C to stop the server.
+Open **[http://localhost:4173/](http://localhost:4173/)** (or use the **[live GitHub Pages demo](https://osmansahan.github.io/pixel-alibi/)**). The application uses browser modules, so open it through the server. All data and code ship with the repository. There is no package installation, build step or API key. Press Ctrl+C to stop the server.
 
 ### What to try first
 
-1. **Follow a prediction.** In the default synthetic experiment, all 64 test crops find a neighbour from their own source. Select **Remove Leakage** in the flow diagram. In the first round, the score falls from **64/64 to 35/64**. Removing an unrelated row leaves it at 64/64.
-2. **Try zero overlap.** Open [Sentinel-2 at 0% overlap](http://localhost:4173/?mode=satellite&condition=overlap0&view=attribution). Compare the current round with the average over 1,000 rounds. Inspect a tile to see how adjacent crops can have similar colour histograms.
-3. **Compare models.** Switch to **1. Explore**, then select **Run real EuroSAT 10-class experiment** in the Multi-Model Suite. With 80% overlap, 1-nearest neighbour (1-NN) ranks first. On unseen patches it ranks last among the four learned classifiers.
-4. **Repair a split.** In **Repair & Verify**, select **Load leaky example**. Compare how many rows each strategy moves or removes, then download a repaired CSV.
+1. **Follow a prediction.** In **Experiment** (the default view), all 64 synthetic test crops match a crop from their own source. Select **Remove leakage**. In the first round, the score falls from **64/64 (100%) to 35/64 (54.69%)**. On mobile screens, swipe or use the arrows to step through individual pairs, or toggle **All 64**.
+2. **Try zero overlap.** Open **Evidence → 02. Does leakage survive zero pixel overlap?** (`?stage=evidence&study=zero-overlap`) or jump straight to [Sentinel-2 at 0% overlap in Experiment](https://osmansahan.github.io/pixel-alibi/?mode=satellite&condition=overlap0&view=attribution&stage=experiment). Select **Inspect a prediction →** to view the original 64×64 patch beside the 20×10 model input.
+3. **Compare models.** Open **Evidence → 03. Can leakage change which model wins?** (`?stage=evidence&study=leaderboard`). The slope chart compares 80% overlap against unseen sources: 1-nearest neighbour (1-NN) drops from first place (`86.46%`) to last among the four learned classifiers (`32.81%`), while 5-NN leads on unseen patches (`38.54%`).
+4. **Repair a split.** In **Audit** (`?stage=audit`), select **Try a leaky sample dataset →** (or drop your own CSV/JSON). Compare how many rows each repair strategy moves or removes, then download a repaired CSV.
 
 ## Audit your own split
 
-In [Repair & Verify](http://localhost:4173/?stage=repair), paste the following CSV and select **Audit & repair split**. You can also upload CSV or a JSON array of objects with the same fields. The limits are 2,000 rows and 500,000 bytes.
+In **[Audit](https://osmansahan.github.io/pixel-alibi/?stage=audit)**, drop a CSV/JSON file or open **Paste CSV or JSON manually & view required columns**, paste the following CSV and select **Audit & repair split**. The limits are 2,000 rows and 500,000 bytes.
 
 ```csv
 sample_id,source_id,split,x,y,width,height
@@ -59,7 +59,7 @@ Each run uses **192 source strips** of 20×10 pixels. The test set contains 64 f
 - **Two interventions test the explanation.** For each query, recompute the prediction after excluding its matching source, if present. In a separate placebo run, exclude one predetermined row from a different source. The test crop and its label stay fixed.
 - **An exact prediction provides a check.** If `q` is the fraction of test crops whose nearest neighbour shares their source, expected accuracy is `q × 1 + (1 − q) × 0.5`. This assumes unmodified, independent binary source labels and neighbour selection based only on pixels.
 
-Use **Investigate** to compare crops, forecast the effect of flipping a training label and check which predictions changed. The **Leakage Stress Test** varies the fraction of reused sources independently of crop overlap, with controls for classifier and training-label noise.
+Use **Inspect** (via **Inspect a prediction →** in Experiment) to compare crops, forecast the effect of flipping a training label and check which predictions changed. Open **Evidence → 04. How sensitive is the result?** for the **Leakage Stress Test**, **Source-level bootstrap** and **Label randomization**. Full technical notes live under **Methodology** (`?stage=methodology`).
 
 ## Results
 
@@ -147,7 +147,7 @@ The browser also runs the 100-seed audit and exports per-seed CSV results. **Lab
 
 ## Verify evidence
 
-**Repair & Verify** exports the current 1-NN coin-flip experiment as V3 JSON. Select **Verify an evidence file** to recompute a record or **Test a tampered copy** to see a deliberately altered field fail verification.
+In **Audit**, expand **Export & verify replayable Evidence (Protocol V1 / V2 / V3)** to export the current 1-NN coin-flip experiment as V3 JSON, select **Verify evidence file** to recompute a record, or select **Test tampered copy** to see a deliberately altered field fail verification.
 
 | Example | What to check |
 |---|---|
@@ -165,7 +165,7 @@ Photos stay in the browser. Shared URLs contain experiment settings, and custom 
 
 ## Data and licence
 
-The app includes 192 RGB patches from [EuroSAT](https://zenodo.org/records/7711810) by Helber, Bischke, Dengel and Borth, sampled from the [RGB mirror](https://huggingface.co/datasets/blanchon/EuroSAT_RGB). The [source inventory](docs/real-satellite-provenance.md) lists each filename, class, extraction step and quantisation rule.
+The app includes 192 RGB patches from [EuroSAT](https://zenodo.org/records/7711810) by Helber, Bischke, Dengel and Borth, sampled from the [RGB mirror](https://huggingface.co/datasets/blanchon/EuroSAT_RGB). For visual inspection, the original 64×64 RGB patches are bundled as a lazy-loaded sprite (`assets/eurosat-64-sprite.webp`, 12×16 grid, 768×1024 px) and verified bit-for-bit against the downsampled 20×10 model inputs (192/192 exact match, max channel error 0). The [source inventory](docs/real-satellite-provenance.md) lists each filename, class, extraction step and quantisation rule.
 
 [Code licence](LICENSE) · MIT. EuroSAT · MIT. Contains modified Copernicus Sentinel data (Sentinel-2).
 

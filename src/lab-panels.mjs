@@ -56,6 +56,8 @@ export function createLabPanels(doc, callbacks) {
     flowTakeaway: $("flowTakeaway"),
     statAccuracy: $("statAccuracy"),
     statCorrect: $("statCorrect"),
+    statSameSource: $("statSameSource"),
+    statExcludedDetail: $("statExcludedDetail"),
     stressDatasetSelect: $("stressDatasetSelect"),
     stressModelSelect: $("stressModelSelect"),
     stressOverlapSelect: $("stressOverlapSelect"),
@@ -253,6 +255,19 @@ export function createLabPanels(doc, callbacks) {
         els.statAccuracy.textContent = formatPercent(ctx.currentCorrectCount ?? aud.baselineCorrect, aud.total);
         els.flowBeforeAfter.hidden = true;
         els.statCorrect.textContent = `${ctx.currentCorrectCount ?? aud.baselineCorrect} / ${aud.total} correct`;
+      }
+    }
+
+    if (els.statSameSource && els.statExcludedDetail) {
+      if (flowExcluded) {
+        els.statSameSource.textContent = `0 / ${aud.total}`;
+        els.statExcludedDetail.textContent = `${ctx.baselineResult.sameSourceCount} removed · placebo ${aud.placeboCorrect} / ${aud.total}`;
+      } else {
+        const dropSign = aud.accuracyDropPP >= 0 ? "-" : "+";
+        els.statSameSource.textContent = `${ctx.baselineResult.sameSourceCount} / ${aud.total}`;
+        els.statExcludedDetail.textContent =
+          `${aud.excludedCorrect} / ${aud.total} · ${dropSign}${Math.abs(aud.accuracyDropPP).toFixed(2)} pp · placebo ${aud.placeboCorrect} / ${aud.total}` +
+          (ctx.flipTrainIndex !== null ? " (baseline)" : "");
       }
     }
 

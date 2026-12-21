@@ -4,6 +4,7 @@ import { createExperiment } from "../src/experiment.mjs";
 import { createRealSatelliteExperiment } from "../src/real-satellite.mjs";
 import {
   affectedDisplay,
+  APP_STAGES,
   ATTRIBUTION_META,
   auditChartLayout,
   buildBlindChallengeModel,
@@ -11,7 +12,9 @@ import {
   buildInspectorModel,
   buildQuery,
   classifyAttribution,
+  describeExclusionOutcome,
   DETECTIVE_STEPS,
+  EVIDENCE_STUDIES,
   expectedAccuracy,
   firstLeakingTestIndex,
   flowHitTestTestTile,
@@ -24,6 +27,7 @@ import {
   heroCopyForRun,
   histogramChartModel,
   nextChangedTestIndex,
+  normalizeStage,
   parseQuery,
   pickUnusedTrainRow,
   randomizationChartLayout,
@@ -366,4 +370,79 @@ test("v4 workspace stages, guided tour, 3-model detective challenge and flow lay
   const mobileRand = randomizationChartLayout(360, 255, 64);
   assert.ok(mobileRand.plotTop >= 48);
   assert.ok(mobileRand.xForCount(64) <= mobileRand.plotRight);
+});
+
+test("flowHitTestTestTile rejects training-side clicks on narrow 280px and 360px canvases", () => {
+  for (const [w, h] of [[280, 330], [360, 380], [720, 360]]) {
+    const layout = flowNodeLayout(w, h);
+    const t5 = layout.testNodes[5];
+    assert.equal(flowHitTestTestTile(t5.x, t5.y, w, h), 5, `w=${w}: test node must hit`);
+    assert.equal(flowHitTestTestTile(layout.trainNodes[5].x, t5.y, w, h), -1, `w=${w}: train node must NOT hit`);
+    assert.equal(flowHitTestTestTile(86, t5.y, w, h), -1, `w=${w}: x=86 must NOT hit`);
+    assert.equal(flowHitTestTestTile((layout.trainX + layout.testX) / 2, t5.y, w, h), -1, `w=${w}: midpoint must NOT hit`);
+  }
+});
+
+test("semantic stages, evidence study query params and reload preservation round-trip cleanly", () => {
+  assert.deepEqual([...APP_STAGES], ["experiment", "evidence", "audit", "methodology", "investigate"]);
+  assert.deepEqual([...EVIDENCE_STUDIES], ["random-labels", "zero-overlap", "leaderboard", "sensitivity"]);
+  assert.equal(normalizeStage("explore"), "experiment");
+  assert.equal(normalizeStage("all"), "experiment");
+  assert.equal(normalizeStage("repair"), "audit");
+  assert.equal(normalizeStage("evidence"), "evidence");
+  assert.equal(normalizeStage("methodology"), "methodology");
+  assert.equal(normalizeStage("investigate"), "investigate");
+  assert.equal(normalizeStage("unknown"), "experiment");
+
+  assert.equal(buildQuery({ stage: "experiment" }), "");
+  assert.equal(
+    buildQuery({ mode: "satellite", conditionId: "overlap0", view: "attribution", stage: "experiment" }),
+    "?mode=satellite&condition=overlap0&view=attribution&stage=experiment",
+  );
+  assert.equal(
+    buildQuery({ stage: "evidence", study: "zero-overlap" }),
+    "?stage=evidence&study=zero-overlap",
+  );
+  assert.deepEqual(
+    { ...parseQuery("?stage=evidence&study=leaderboard") },
+    { stage: "evidence", study: "leaderboard" },
+  );
+  assert.deepEqual({ ...parseQuery("?stage=audit&study=invalid") }, { stage: "audit" });
+  assert.deepEqual({ ...parseQuery("?stage=methodology") }, { stage: "methodology" });
+  assert.deepEqual({ ...parseQuery("?stage=repair") }, { stage: "repair" });
+});
+
+test("describeExclusionOutcome reports drop, unchanged, increase and disjoint outcomes honestly", () => {
+  const dropText = describeExclusionOutcome(
+    { sameSourceCount: 64 },
+    { total: 64, baselineCorrect: 64, excludedCorrect: 35, changedCount: 29 },
+  );
+  assert.match(dropText, /29 predictions changed/);
+  assert.match(dropText, /45\.31 pp/);
+
+  const sameText = describeExclusionOutcome(
+    { sameSourceCount: 10 },
+    { total: 64, baselineCorrect: 40, excludedCorrect: 40, changedCount: 4 },
+  );
+  assert.match(sameText, /4 predictions changed/);
+  assert.match(sameText, /stayed equal/);
+
+  const sameZero = describeExclusionOutcome(
+    { sameSourceCount: 10 },
+    { total: 64, baselineCorrect: 40, excludedCorrect: 40, changedCount: 0 },
+  );
+  assert.match(sameZero, /did not move/);
+
+  const upText = describeExclusionOutcome(
+    { sameSourceCount: 8 },
+    { total: 64, baselineCorrect: 30, excludedCorrect: 34, changedCount: 6 },
+  );
+  assert.match(upText, /\+6\.25 pp/);
+  assert.match(upText, /sampling variability/i);
+
+  const disjointText = describeExclusionOutcome(
+    { sameSourceCount: 0 },
+    { total: 64, baselineCorrect: 35, excludedCorrect: 35, changedCount: 0 },
+  );
+  assert.match(disjointText, /disjoint/i);
 });

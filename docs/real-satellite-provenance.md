@@ -19,6 +19,7 @@ Pixel Alibi's **Real Satellite Lab** bundles **192 distinct Copernicus Sentinel-
    - `bin = (Math.min(15, y >> 4) << 2) | ((R >= G ? 1 : 0) << 1) | (B >= G ? 1 : 0)`
    No dataset statistics or thresholds are fitted across images.
 5. **Label protocols.** The coin-flip experiment assigns one independent binary label to each patch with `generateLabels(labelSeed, labelRound)`. The 10-class experiment uses the original EuroSAT class IDs as targets. Both use the same pixel data.
+6. **Original 64×64 preview sprite.** For visual inspection alongside the 20×10 model input, `assets/eurosat-64-sprite.webp` bundles all 192 authentic 64×64 RGB patches in a 12×16 grid (`768×1024 px`, WebP q=92, ~191 KiB). Re-applying step 3 (centered 64×32 crop + `PIL.Image.Resampling.BOX` resize to 20×10) matches `REAL_SATELLITE_RGB_BASE64` bit-for-bit across all 192 patches (192/192 exact match, max absolute channel error = 0).
 
 ## Full 192-Patch Source List
 
