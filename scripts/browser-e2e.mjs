@@ -192,10 +192,16 @@ async function runBrowserSuite(pw, name, baseUrl) {
     await page.goto(`${baseUrl}?stage=experiment&flip=65`, { waitUntil: "networkidle" });
     await waitHydrated(page);
     assert.equal(await page.textContent("#statAccuracy"), "98.44%");
+    assert.match(await page.textContent("#heroScoreLine"), /98\.44% accuracy \(1 flip applied\)/);
+    assert.match(await page.textContent("#flowScoreReadout"), /Flipped \(train #65\): 98\.44%/);
     assert.match(await page.textContent("#focusTrainMeta"), /label 0 \(flipped by you\)/);
     await page.click("#toggleLeakageFlowBtn");
     await page.waitForTimeout(150);
     assert.equal(await page.textContent("#statAccuracy"), "54.69%");
+    assert.match(await page.textContent("#heroScoreLine"), /100% accuracy/);
+    assert.match(await page.textContent("#heroQuestion"), /paused/);
+    assert.match(await page.textContent("#statState"), /Same-source exclusion active.*paused/);
+    assert.match(await page.textContent("#flowScoreReadout"), /Leakage removed: 54\.69%.*paused/);
     assert.match(page.url(), /flip=65/);
     assert.match(page.url(), /exclude=1/);
 
@@ -213,9 +219,13 @@ async function runBrowserSuite(pw, name, baseUrl) {
     await page.goto(`${baseUrl}?flip=65&exclude=1&stage=experiment`, { waitUntil: "networkidle" });
     await waitHydrated(page);
     assert.equal(await page.textContent("#statAccuracy"), "54.69%");
+    assert.match(await page.textContent("#heroScoreLine"), /100% accuracy/);
+    assert.match(await page.textContent("#heroQuestion"), /paused/);
     await page.click("#toggleLeakageFlowBtn");
     await page.waitForTimeout(150);
     assert.equal(await page.textContent("#statAccuracy"), "98.44%");
+    assert.match(await page.textContent("#heroScoreLine"), /98\.44% accuracy \(1 flip applied\)/);
+    assert.match(await page.textContent("#flowScoreReadout"), /Flipped \(train #65\): 98\.44%/);
     assert.match(await page.textContent("#focusTrainMeta"), /label 0 \(flipped by you\)/);
     assert.equal(page.url().includes("exclude=1"), false);
     assert.match(page.url(), /flip=65/);
@@ -253,6 +263,7 @@ async function runBrowserSuite(pw, name, baseUrl) {
     await page.click("#toggleLeakageFlowBtn");
     await page.waitForTimeout(120);
     assert.match(await page.textContent("#flowTakeaway"), /disjoint/i);
+    assert.equal(await page.textContent("#focusTrainRole"), "TRAIN");
 
     await page.selectOption("#expDatasetSelect", "custom");
     await page.waitForTimeout(120);

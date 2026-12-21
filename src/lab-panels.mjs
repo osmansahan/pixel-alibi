@@ -284,10 +284,21 @@ export function createLabPanels(doc, callbacks) {
       }
     }
 
-    const flipNote = ctx.flipTrainIndex !== null ? " · Clean baseline shown (active flip ignored)." : "";
-    els.flowScoreReadout.textContent = flowExcluded
-      ? `Leakage removed: ${pctExcl} (${aud.excludedCorrect}/${aud.total}) · ${aud.changedCount} prediction(s) changed vs baseline ${pctBase}.${flipNote}`
-      : `Baseline: ${pctBase} (${aud.baselineCorrect}/${aud.total}) · ${ctx.baselineResult.sameSourceCount}/${aud.total} same-source matches.${flipNote}`;
+    if (flowExcluded) {
+      const pausedNote =
+        ctx.flipTrainIndex !== null
+          ? ` · Label flip on train #${ctx.flipTrainIndex + 1} paused (clean baseline shown).`
+          : "";
+      els.flowScoreReadout.textContent =
+        `Leakage removed: ${pctExcl} (${aud.excludedCorrect}/${aud.total}) · ${aud.changedCount} prediction(s) changed vs baseline ${pctBase}.${pausedNote}`;
+    } else if (ctx.flipTrainIndex !== null) {
+      const currCorrect = ctx.currentCorrectCount ?? aud.baselineCorrect;
+      els.flowScoreReadout.textContent =
+        `Flipped (train #${ctx.flipTrainIndex + 1}): ${formatPercent(currCorrect, aud.total)} (${currCorrect}/${aud.total}) · ${ctx.baselineResult.sameSourceCount}/${aud.total} same-source matches.`;
+    } else {
+      els.flowScoreReadout.textContent =
+        `Baseline: ${pctBase} (${aud.baselineCorrect}/${aud.total}) · ${ctx.baselineResult.sameSourceCount}/${aud.total} same-source matches.`;
+    }
   }
 
   function drawFlowFrame(ctx) {
@@ -1013,7 +1024,7 @@ export function createLabPanels(doc, callbacks) {
         lastContext.customEmpty ? null : lastContext.baselineResult,
         lastContext.customEmpty ? null : lastContext.baselineAudit,
         {
-          progress: flowProgress,
+          progress: flowExcluded ? 1 : 0,
           selectedTest: lastContext.selectedTest,
           emptyMessage: "Upload a photo above to render Leakage Flow.",
         },

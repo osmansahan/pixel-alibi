@@ -497,7 +497,8 @@ function renderFocusView() {
     trainMetaSuffix = " (flipped by you)";
   }
 
-  els.focusTrainRole.textContent = showingExcl ? "NEW NEIGHBOUR" : "TRAIN";
+  els.focusTrainRole.textContent =
+    showingExcl && activeTrainIdx !== model.chosenIndex ? "NEW NEIGHBOUR" : "TRAIN";
   els.focusTrainTitle.textContent = `Crop #${activeTrainIdx + 1}`;
   els.focusTrainMeta.textContent = `Source #${activeTrain.sourceId + 1} · label ${activeLabel}${trainMetaSuffix}`;
   els.focusTestTitle.textContent = `Test #${state.selectedTest + 1}`;
@@ -611,9 +612,13 @@ function renderRealVsSynth() {
 
 function renderHero() {
   if (!currentResult || !baselineAudit) return;
-  const copy = heroCopyForRun(currentResult, baselineAudit, { mode: state.mode });
+  const heroSource = state.flowExcluded ? baselineResult : currentResult;
+  const copy = heroCopyForRun(heroSource, baselineAudit, { mode: state.mode });
   els.heroScoreLine.textContent = copy.scoreLine;
-  els.heroQuestion.textContent = copy.questionLine;
+  els.heroQuestion.textContent =
+    state.flowExcluded && state.flipTrainIndex !== null
+      ? `Label flip on train #${state.flipTrainIndex + 1} paused — showing clean-baseline exclusion.`
+      : copy.questionLine;
 
   els.statAccuracy.textContent = formatPercent(currentResult.correctCount, 64);
   els.statCorrect.textContent =
@@ -627,8 +632,11 @@ function renderHero() {
     `${formatCount(baselineAudit.excludedCorrect, baselineAudit.total)} · -${baselineAudit.accuracyDropPP.toFixed(2)} pp · placebo ${formatCount(baselineAudit.placeboCorrect, baselineAudit.total)}` +
     (state.flipTrainIndex !== null ? " (baseline)" : "");
 
-  els.statState.textContent =
-    state.flipTrainIndex !== null
+  els.statState.textContent = state.flowExcluded
+    ? state.flipTrainIndex !== null
+      ? `Same-source exclusion active (train #${state.flipTrainIndex + 1} flip paused)`
+      : "Same-source exclusion active"
+    : state.flipTrainIndex !== null
       ? `Flip applied: train #${state.flipTrainIndex + 1}`
       : "Clean baseline";
   const modeLabel =
@@ -1424,8 +1432,9 @@ function setStage(nextStage, { study = null } = {}) {
 function setFlowExcluded(nextExcluded, { animate = false, sync = true } = {}) {
   const next = Boolean(nextExcluded);
   state.flowExcluded = next;
-  labPanels.setFlowExcludedVisual(next, { animate });
   if (!isCustomEmpty() && currentResult && baselineAudit && els.testGrid) {
+    renderHero();
+    labPanels.setFlowExcludedVisual(next, { animate });
     renderFocusView();
     buildGrid(currentResult, baselineAudit);
     updateSelectionClasses();
@@ -1433,6 +1442,7 @@ function setFlowExcluded(nextExcluded, { animate = false, sync = true } = {}) {
     renderModeChrome();
     renderEvidenceSummary();
   } else {
+    labPanels.setFlowExcludedVisual(next, { animate });
     renderEvidenceSummary();
   }
   if (sync) syncUrl();
