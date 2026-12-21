@@ -915,7 +915,22 @@ input[aria-invalid="true"] { border-color: var(--leak); }
 #trainCanvas { border: 2px solid var(--leak); }
 .pair figcaption { font-size: 12px; color: var(--muted); margin-top: 6px; line-height: 1.4; }
 .frame-chip { display: inline-block; font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; color: #fff; padding: 1px 6px; border-radius: 3px; }
-.chip-test { background: var(--blue); } .chip-train { background: var(--leak); }
+.chip-test { background: var(--blue); } .chip-train { background: var(--leak); } .chip-train-excluded { background: var(--clean); }
+.inspector-excluded-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin: 4px 0 12px;
+  border-radius: var(--radius);
+  background: var(--clean-soft);
+  border: 1px solid var(--clean-line);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
 
 .orig-patch-block { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .orig-patch-row { display: flex; align-items: center; gap: 12px; }

@@ -289,6 +289,46 @@ export function buildInspectorModel(result, testIndex) {
   });
 }
 
+/**
+ * View model for one selected test prediction after counterfactual
+ * same-source exclusion on the clean baseline.
+ */
+export function buildExcludedInspectorView(baselineResult, auditRow, testIndex) {
+  if (!Number.isInteger(testIndex) || testIndex < 0 || testIndex >= baselineResult.test.length) {
+    throw new RangeError(`testIndex must be a whole number in 0..${baselineResult.test.length - 1}`);
+  }
+  const testEntry = baselineResult.test[testIndex];
+  const chosenIndex = auditRow.excludedNeighbour;
+  const chosenEntry = baselineResult.train[chosenIndex];
+  const removedIndex = auditRow.excludedIndex;
+  const removedEntry = removedIndex === null ? null : baselineResult.train[removedIndex];
+  const sameSourceChosen = chosenEntry.sourceId === testEntry.sourceId;
+  const sharedPixelsWithChosen = sameSourceChosen
+    ? intersectionPixels(testEntry.rect, chosenEntry.rect)
+    : 0;
+
+  return Object.freeze({
+    testIndex,
+    testEntry,
+    testLabel: testEntry.label,
+    chosenIndex,
+    chosenEntry,
+    chosenLabel: baselineResult.trainLabels[chosenIndex],
+    chosenLabelFlipped: false,
+    prediction: auditRow.excludedPrediction,
+    correct: auditRow.excludedCorrect,
+    distance: auditRow.excludedDistance,
+    sameSourceChosen,
+    sharedPixelsWithChosen,
+    removedIndex,
+    removedEntry,
+    originalNeighbour: auditRow.originalNeighbour,
+    originalPrediction: auditRow.originalPrediction,
+    changed: auditRow.changed,
+    unchangedNeighbour: chosenIndex === auditRow.originalNeighbour,
+  });
+}
+
 export function affectedDisplay(zeroBasedIndices) {
   return Object.freeze({
     zeroBased: Object.freeze([...zeroBasedIndices]),
@@ -372,7 +412,7 @@ export function parseQuery(search) {
   }
 
   const studyText = params.get("study");
-  if (studyText !== null && EVIDENCE_STUDIES.includes(studyText)) {
+  if (studyText !== null && (studyText === "none" || EVIDENCE_STUDIES.includes(studyText))) {
     out.study = studyText;
   }
 
@@ -409,7 +449,7 @@ export function buildQuery({
       params.set("stage", stage);
     }
   }
-  if (stage === "evidence" && study && EVIDENCE_STUDIES.includes(study)) {
+  if (stage === "evidence" && study && (study === "none" || EVIDENCE_STUDIES.includes(study))) {
     params.set("study", study);
   }
   const query = params.toString();

@@ -9,6 +9,7 @@ import {
   auditChartLayout,
   buildBlindChallengeModel,
   buildDetectiveChallengeModel,
+  buildExcludedInspectorView,
   buildInspectorModel,
   buildQuery,
   classifyAttribution,
@@ -445,4 +446,46 @@ test("describeExclusionOutcome reports drop, unchanged, increase and disjoint ou
     { total: 64, baselineCorrect: 35, excludedCorrect: 35, changedCount: 0 },
   );
   assert.match(disjointText, /disjoint/i);
+});
+
+test("study=none round-trips on evidence and is omitted on other stages", () => {
+  assert.deepEqual(
+    { ...parseQuery("?stage=evidence&study=none") },
+    { stage: "evidence", study: "none" },
+  );
+  assert.equal(
+    buildQuery({ stage: "evidence", study: "none" }),
+    "?stage=evidence&study=none",
+  );
+  assert.equal(
+    buildQuery({ stage: "audit", study: "none" }),
+    "?stage=audit",
+  );
+  assert.equal(
+    buildQuery({ stage: "experiment", study: "none" }),
+    "",
+  );
+});
+
+test("buildExcludedInspectorView exposes the post-exclusion neighbour and unseen control cleanly", () => {
+  const exp = createExperiment({ pixelSeed: 1, labelRound: 0 });
+  const o80 = exp.run("overlap80");
+  const aud80 = runLeakageAudit(o80);
+  const view = buildExcludedInspectorView(o80, aud80.rows[1], 1);
+  assert.equal(view.testIndex, 1);
+  assert.equal(view.removedIndex, 65);
+  assert.equal(view.chosenIndex, 58);
+  assert.equal(view.sameSourceChosen, false);
+  assert.equal(view.sharedPixelsWithChosen, 0);
+  assert.equal(view.unchangedNeighbour, false);
+  assert.equal(view.prediction, aud80.rows[1].excludedPrediction);
+  assert.equal(view.correct, aud80.rows[1].excludedCorrect);
+  assert.equal(view.distance, aud80.rows[1].excludedDistance);
+
+  const unseen = exp.run("unseen");
+  const audUnseen = runLeakageAudit(unseen);
+  const unseenView = buildExcludedInspectorView(unseen, audUnseen.rows[0], 0);
+  assert.equal(unseenView.removedIndex, null);
+  assert.equal(unseenView.removedEntry, null);
+  assert.equal(unseenView.unchangedNeighbour, true);
 });

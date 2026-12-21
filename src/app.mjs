@@ -42,6 +42,7 @@ import {
   affectedDisplay,
   ATTRIBUTION_CLASSES,
   ATTRIBUTION_META,
+  buildExcludedInspectorView,
   buildInspectorModel,
   buildQuery,
   expectedAccuracy,
@@ -152,10 +153,15 @@ const els = {
   gotoInput: $("gotoInput"),
   gotoError: $("gotoError"),
   compareBars: $("compareBars"),
+  gridHeading: $("gridHeading"),
   inspectorPanel: $("inspectorPanel"),
   inspectorTitle: $("inspectorTitle"),
+  inspectorExcludedBanner: $("inspectorExcludedBanner"),
+  inspectorExcludedText: $("inspectorExcludedText"),
+  inspectorRestoreBtn: $("inspectorRestoreBtn"),
   testCanvas: $("testCanvas"),
   trainCanvas: $("trainCanvas"),
+  trainChip: $("trainChip"),
   testCaption: $("testCaption"),
   trainCaption: $("trainCaption"),
   origPatchBlock: $("origPatchBlock"),
@@ -408,17 +414,18 @@ function renderModeChrome() {
   if (applySeedBtn) applySeedBtn.disabled = !isSynth;
 
   const emptyCustom = isCustom && !customSources;
+  const flipDisabled = emptyCustom || state.flowExcluded;
   els.exportBtn.disabled = emptyCustom;
   els.tamperDemoBtn.disabled = emptyCustom;
   els.redrawBtn.disabled = emptyCustom;
   els.runRandBtn.disabled = emptyCustom;
   els.openAttributionBtn.disabled = emptyCustom;
   els.toggleAltCropBtn.disabled = emptyCustom;
-  els.flipPreviewBtn.disabled = emptyCustom;
-  els.flipUnusedBtn.disabled = emptyCustom;
-  els.flipRowInput.disabled = emptyCustom;
+  els.flipPreviewBtn.disabled = flipDisabled;
+  els.flipUnusedBtn.disabled = flipDisabled;
+  els.flipRowInput.disabled = flipDisabled;
   const flipRowSubmit = els.flipRowForm.querySelector('button[type="submit"]');
-  if (flipRowSubmit) flipRowSubmit.disabled = emptyCustom;
+  if (flipRowSubmit) flipRowSubmit.disabled = flipDisabled;
   els.gotoInput.disabled = emptyCustom;
   const gotoSubmit = els.gotoForm.querySelector('button[type="submit"]');
   if (gotoSubmit) gotoSubmit.disabled = emptyCustom;
@@ -464,20 +471,29 @@ function renderFocusView() {
   els.focusNextBtn.disabled = false;
   els.focusInspectBtn.disabled = false;
 
-  const model = buildInspectorModel(baselineResult, state.selectedTest);
   const auditRow = baselineAudit.rows[state.selectedTest];
-  const showingExcl = state.flowExcluded && auditRow;
+  const showingExcl = Boolean(state.flowExcluded && auditRow);
+  const activeResult = showingExcl ? baselineResult : (currentResult || baselineResult);
+  const model = buildInspectorModel(activeResult, state.selectedTest);
   const activeTrainIdx = showingExcl ? auditRow.excludedNeighbour : model.chosenIndex;
-  const activeTrain = baselineResult.train[activeTrainIdx];
+  const activeTrain = activeResult.train[activeTrainIdx];
+  const activeLabel = activeResult.trainLabels[activeTrainIdx];
   const sameSrc = activeTrain.sourceId === model.testEntry.sourceId;
   const sharedPx = sameSrc ? model.sharedPixelsWithChosen : 0;
 
   drawCrop(els.focusTrainCanvas, activeTrain.pixels, activeTrain.rgb || null);
   drawCrop(els.focusTestCanvas, model.testEntry.pixels, model.testEntry.rgb || null);
 
+  let trainMetaSuffix = "";
+  if (showingExcl && state.flipTrainIndex !== null) {
+    trainMetaSuffix = " (clean baseline)";
+  } else if (!showingExcl && state.flipTrainIndex === activeTrainIdx) {
+    trainMetaSuffix = " (flipped by you)";
+  }
+
   els.focusTrainRole.textContent = showingExcl ? "NEW NEIGHBOUR" : "TRAIN";
   els.focusTrainTitle.textContent = `Crop #${activeTrainIdx + 1}`;
-  els.focusTrainMeta.textContent = `Source #${activeTrain.sourceId + 1} · label ${baselineResult.trainLabels[activeTrainIdx]}`;
+  els.focusTrainMeta.textContent = `Source #${activeTrain.sourceId + 1} · label ${activeLabel}${trainMetaSuffix}`;
   els.focusTestTitle.textContent = `Test #${state.selectedTest + 1}`;
   els.focusTestMeta.textContent = `Source #${model.testEntry.sourceId + 1} · label ${model.testLabel}`;
 
@@ -721,7 +737,110 @@ function sourceTagForEntry(entry) {
 
 function renderInspector() {
   if (!currentResult || !baselineAudit) return;
-  const model = buildInspectorModel(currentResult, state.selectedTest);
+  const baseModel = buildInspectorModel(currentResult, state.selectedTest);
+  const auditRow = baselineAudit.rows[state.selectedTest];
+  const showingExcl = Boolean(state.flowExcluded && auditRow);
+
+  if (showingExcl) {
+    const excl = buildExcludedInspectorView(baselineResult, auditRow, state.selectedTest);
+    const t = excl.testIndex + 1;
+    if (els.inspectorExcludedBanner && els.inspectorExcludedText) {
+      els.inspectorExcludedBanner.hidden = false;
+      els.inspectorExcludedText.textContent =
+        excl.removedIndex === null
+          ? "Leakage removal active (Unseen sources: no same-source rows exist — predictions unchanged)."
+          : `Leakage removed: same-source train #${excl.removedIndex + 1} excluded → nearest remaining neighbour is train #${excl.chosenIndex + 1}.`;
+    }
+    els.inspectorTitle.textContent =
+      `Tile #${t} — after removing leakage, the model ${excl.unchangedNeighbour ? "still " : ""}copied train #${excl.chosenIndex + 1}`;
+    if (els.trainChip) {
+      els.trainChip.textContent = excl.unchangedNeighbour ? "TRAIN" : "NEW NEIGHBOUR";
+      els.trainChip.classList.toggle("chip-train-excluded", !excl.unchangedNeighbour);
+    }
+    drawCrop(els.testCanvas, excl.testEntry.pixels, excl.testEntry.rgb || null);
+    drawCrop(els.trainCanvas, excl.chosenEntry.pixels, excl.chosenEntry.rgb || null);
+    els.testCaption.textContent =
+      `Tile #${t} · source #${excl.testEntry.sourceId + 1} · true label ${excl.testLabel}${sourceTagForEntry(excl.testEntry)}`;
+    els.trainCaption.textContent =
+      `Train #${excl.chosenIndex + 1} · source #${excl.chosenEntry.sourceId + 1} · label ${excl.chosenLabel}${sourceTagForEntry(excl.chosenEntry)}`;
+
+    const showOrig = state.mode === "satellite";
+    if (els.origPatchBlock && els.origPatchCanvas) {
+      els.origPatchBlock.hidden = !showOrig;
+      if (showOrig) {
+        drawOriginalSatellitePatch(
+          els.origPatchCanvas,
+          excl.testEntry.sourceId,
+          excl,
+          experiment.sources,
+          () => renderInspector(),
+        );
+        els.origPatchCaption.textContent = excl.sameSourceChosen
+          ? `Authentic 64×64 EuroSAT patch (${excl.testEntry.filename || "Sentinel-2"}). Blue = test crop, red = remaining training crop.`
+          : `Authentic 64×64 EuroSAT patch (${excl.testEntry.filename || "Sentinel-2"}). Bright band marks the centered 64×32 strip downsampled to 20×10. Blue = test crop; the remaining training crop comes from a different source patch.`;
+      }
+    }
+
+    drawSourceStrip(els.sourceCanvas, experiment.sources, excl);
+
+    const histModel = histogramChartModel(excl.testEntry.pixels, excl.chosenEntry.pixels);
+    drawHistogram(els.histCanvas, histModel);
+    els.histCaption.textContent =
+      `64 colour bins (0–63) · blue = test tile, red = remaining train crop · squared Euclidean distance = ${excl.distance}`;
+
+    renderTileAudit(baselineAudit);
+
+    els.sourceCaption.textContent = excl.sameSourceChosen
+      ? `Same source image after exclusion. Blue outline = test window, red outline = remaining training window, hatched = ${excl.sharedPixelsWithChosen} shared pixels.`
+      : excl.removedIndex !== null
+        ? `After excluding same-source train #${excl.removedIndex + 1}, the nearest remaining crop comes from a different source image, sharing 0 pixels.`
+        : `Unseen source images: no same-source training crop exists to exclude, so the chosen neighbour comes from a different source image (0 shared pixels).`;
+
+    const factNodes = [
+      factRowNode("True label (scoring only)", `${excl.testLabel}`),
+      factRowNode("Prediction (after exclusion)", `${excl.prediction}`),
+      factRowNode(
+        "Result (after exclusion)",
+        el("span", excl.correct ? "val-ok" : "val-bad", excl.correct ? "✓ Correct" : "✗ Wrong"),
+      ),
+      factRowNode("Nearest remaining crop", `Train #${excl.chosenIndex + 1} (source #${excl.chosenEntry.sourceId + 1})`),
+      factRowNode("That crop’s label", `${excl.chosenLabel}`),
+      factRowNode("Squared histogram distance", `${excl.distance}`),
+      factRowNode(
+        "Removed same-source crop",
+        excl.removedIndex === null
+          ? "None (unseen control)"
+          : `Train #${excl.removedIndex + 1} (original neighbour #${excl.originalNeighbour + 1})`,
+      ),
+      factRowNode(
+        "Baseline → excluded prediction",
+        `${excl.originalPrediction} → ${excl.prediction}${excl.changed ? " (changed)" : " (unchanged)"}`,
+      ),
+      factRowNode(
+        "Same source as the tile?",
+        excl.sameSourceChosen ? `Yes — source #${excl.testEntry.sourceId + 1}` : "No — different source",
+      ),
+      factRowNode("Pixels shared with remaining crop", `${excl.sharedPixelsWithChosen} / 100`),
+    ];
+    if (excl.testEntry.filename && excl.testEntry.className) {
+      factNodes.push(
+        factRowNode("Test patch (provenance only)", `${excl.testEntry.filename} · ${excl.testEntry.className}`),
+      );
+    }
+    els.factList.replaceChildren(...factNodes);
+
+    renderFlipArea(excl);
+    renderWhy();
+    return;
+  }
+
+  if (els.inspectorExcludedBanner) els.inspectorExcludedBanner.hidden = true;
+  if (els.trainChip) {
+    els.trainChip.textContent = "TRAIN";
+    els.trainChip.classList.remove("chip-train-excluded");
+  }
+
+  const model = baseModel;
   const t = model.testIndex + 1;
   els.inspectorTitle.textContent =
     `Tile #${t} — the model copied train #${model.chosenIndex + 1}`;
@@ -843,6 +962,16 @@ function tilesText(zeroBased) {
 }
 
 function renderFlipArea(model) {
+  if (state.flowExcluded) {
+    els.flipClearedNote.hidden = false;
+    els.flipClearedNote.textContent =
+      "Leakage removal is active. Select 'Restore baseline' above to forecast a single-label flip on the baseline.";
+    els.flipPreviewArea.hidden = false;
+    els.flipResult.hidden = true;
+    els.flipForecast.hidden = true;
+    els.flipPreviewBtn.textContent = "Forecast the flip (baseline only)";
+    return;
+  }
   const applied = state.flipTrainIndex !== null;
   const clearedNote = !applied ? state.clearedFlipNotice : null;
   els.flipClearedNote.hidden = !clearedNote;
@@ -915,6 +1044,12 @@ function renderLegends() {
 
 function buildGrid(result, audit) {
   const isAttr = state.gridView === "attribution" && audit;
+  const showingExcl = Boolean(state.flowExcluded && !isAttr && audit);
+  if (els.gridHeading) {
+    els.gridHeading.textContent = showingExcl
+      ? `64 locked test predictions (leakage removed · ${audit.excludedCorrect} / ${audit.total} correct)`
+      : "64 locked test predictions";
+  }
   const fragment = [];
   result.test.forEach((entry, i) => {
     const btn = document.createElement("button");
@@ -932,11 +1067,13 @@ function buildGrid(result, audit) {
       badge.textContent = meta.badge;
       btn.setAttribute("aria-label", `Test tile ${i + 1}: ${meta.label}. Activate to inspect.`);
     } else {
-      badge.className = "badge " + (result.correct[i] ? "badge-ok" : "badge-bad");
-      badge.textContent = result.correct[i] ? "✓" : "✗";
+      const isCorrect = showingExcl ? audit.rows[i].excludedCorrect : result.correct[i];
+      const pred = showingExcl ? audit.rows[i].excludedPrediction : result.predictions[i];
+      badge.className = "badge " + (isCorrect ? "badge-ok" : "badge-bad");
+      badge.textContent = isCorrect ? "✓" : "✗";
       btn.setAttribute(
         "aria-label",
-        `Test tile ${i + 1}: ${result.correct[i] ? "correct" : "wrong"}, prediction ${result.predictions[i]}, true label ${entry.label}. Activate to inspect.`,
+        `Test tile ${i + 1}: ${isCorrect ? "correct" : "wrong"}, prediction ${pred}, true label ${entry.label}${showingExcl ? " (after exclusion)" : ""}. Activate to inspect.`,
       );
     }
 
@@ -1130,6 +1267,12 @@ function renderEmptyCustomView() {
     el("p", "control-note", "Upload a photo above to populate the 64 locked test tiles."),
   );
 
+  if (els.gridHeading) els.gridHeading.textContent = "64 locked test predictions";
+  if (els.inspectorExcludedBanner) els.inspectorExcludedBanner.hidden = true;
+  if (els.trainChip) {
+    els.trainChip.textContent = "TRAIN";
+    els.trainChip.classList.remove("chip-train-excluded");
+  }
   els.inspectorTitle.textContent = "Upload a photo above to inspect tiles";
   if (els.origPatchBlock) els.origPatchBlock.hidden = true;
   clearCanvasToWhite(els.testCanvas);
@@ -1405,7 +1548,9 @@ function syncUrl() {
     study: state.stage === "evidence" ? state.study : null,
   });
   const { pathname, search, hash } = window.location;
-  const next = `${pathname}${query}${hash}`;
+  const isMethodAnchor = /^#method-(0[1-9]|10)$/.test(hash);
+  const nextHash = isMethodAnchor && state.stage !== "methodology" ? "" : hash;
+  const next = `${pathname}${query}${nextHash}`;
   if (next === `${pathname}${search}${hash}`) return;
   try {
     window.history.replaceState(null, "", next);
@@ -1530,6 +1675,12 @@ if (els.backToExpBtn) {
     }
   });
 }
+if (els.inspectorRestoreBtn) {
+  els.inspectorRestoreBtn.addEventListener("click", () => {
+    labPanels.setFlowExcluded(false);
+  });
+}
+
 if (els.nestedZeroTheory) {
   els.nestedZeroTheory.addEventListener("toggle", () => {
     if (els.nestedZeroTheory.open) renderRealVsSynth();
@@ -2509,12 +2660,23 @@ const labPanels = createLabPanels(document, {
   onStudyToggle(studyId, isOpen) {
     if (isOpen) {
       state.study = studyId;
-      syncUrl();
+    } else {
+      const remaining = labPanels.getOpenStudies();
+      if (state.study === studyId || !remaining.includes(state.study)) {
+        state.study = remaining.length > 0 ? remaining[remaining.length - 1] : "none";
+      }
     }
+    syncUrl();
   },
   onFlowExcludedChange(excluded) {
     state.flowExcluded = excluded;
     renderFocusView();
+    if (!isCustomEmpty() && currentResult && baselineAudit && els.testGrid) {
+      buildGrid(currentResult, baselineAudit);
+      updateSelectionClasses();
+      renderInspector();
+      renderModeChrome();
+    }
   },
   onSelectTileFromFlow(index) {
     selectTest(index);
@@ -2542,10 +2704,10 @@ const labPanels = createLabPanels(document, {
 const initial = parseQuery(window.location.search);
 const methodHash = window.location.hash;
 const isMethodHash = /^#method-(0[1-9]|10)$/.test(methodHash);
-state.stage = isMethodHash
-  ? "methodology"
-  : initial.stage
-    ? normalizeStage(initial.stage)
+state.stage = initial.stage
+  ? normalizeStage(initial.stage)
+  : isMethodHash
+    ? "methodology"
     : initial.flipTrainIndex !== undefined
       ? "investigate"
       : "experiment";
@@ -2553,7 +2715,7 @@ if (initial.study) {
   state.study = initial.study;
   labPanels.openStudy(initial.study);
 }
-if (isMethodHash) {
+if (isMethodHash && state.stage === "methodology") {
   const targetMethod = document.getElementById(methodHash.slice(1));
   if (targetMethod) targetMethod.open = true;
 }
@@ -2567,7 +2729,7 @@ loadExperiment({
   view: initial.view ?? "accuracy",
 });
 renderAll();
-if (isMethodHash) {
+if (isMethodHash && state.stage === "methodology") {
   const targetMethod = document.getElementById(methodHash.slice(1));
   if (targetMethod) targetMethod.scrollIntoView({ block: "start" });
 }

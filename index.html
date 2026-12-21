@@ -632,6 +632,11 @@ Measured accuracy = 60.95%  (1,000 coin-flip rounds)</pre>
           </div>
         </div>
 
+        <div class="inspector-excluded-banner" id="inspectorExcludedBanner" hidden>
+          <span id="inspectorExcludedText"></span>
+          <button type="button" class="btn btn-small" id="inspectorRestoreBtn">Restore baseline</button>
+        </div>
+
         <div class="pair">
           <figure>
             <canvas id="testCanvas" width="10" height="10" role="img" aria-label="Selected test crop"></canvas>
@@ -639,7 +644,7 @@ Measured accuracy = 60.95%  (1,000 coin-flip rounds)</pre>
           </figure>
           <figure>
             <canvas id="trainCanvas" width="10" height="10" role="img" aria-label="Training crop chosen by the model"></canvas>
-            <figcaption><span class="frame-chip chip-train">TRAIN</span> <span id="trainCaption">—</span></figcaption>
+            <figcaption><span class="frame-chip chip-train" id="trainChip">TRAIN</span> <span id="trainCaption">—</span></figcaption>
           </figure>
         </div>
 

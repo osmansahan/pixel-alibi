@@ -250,11 +250,15 @@ export function createLabPanels(doc, callbacks) {
         els.statAccuracy.textContent = pctExcl;
         els.flowBeforeAfter.textContent = `from ${pctBase}`;
         els.flowBeforeAfter.hidden = false;
-        els.statCorrect.textContent = `${aud.baselineCorrect} / ${aud.total} → ${aud.excludedCorrect} / ${aud.total}`;
+        els.statCorrect.textContent =
+          `${aud.baselineCorrect} / ${aud.total} → ${aud.excludedCorrect} / ${aud.total}` +
+          (ctx.flipTrainIndex !== null ? " (clean baseline)" : "");
       } else {
         els.statAccuracy.textContent = formatPercent(ctx.currentCorrectCount ?? aud.baselineCorrect, aud.total);
         els.flowBeforeAfter.hidden = true;
-        els.statCorrect.textContent = `${ctx.currentCorrectCount ?? aud.baselineCorrect} / ${aud.total} correct`;
+        els.statCorrect.textContent =
+          `${ctx.currentCorrectCount ?? aud.baselineCorrect} / ${aud.total} correct` +
+          (ctx.flipTrainIndex !== null ? ` · train #${ctx.flipTrainIndex + 1} flipped` : "");
       }
     }
 
@@ -715,6 +719,16 @@ export function createLabPanels(doc, callbacks) {
     });
   }
 
+  function getOpenStudies() {
+    const entries = [
+      ["random-labels", els.studyRandomLabels],
+      ["zero-overlap", els.studyZeroOverlap],
+      ["leaderboard", els.studyLeaderboard],
+      ["sensitivity", els.studySensitivity],
+    ];
+    return entries.filter(([, node]) => Boolean(node?.open)).map(([key]) => key);
+  }
+
   function openStudy(studyId) {
     const map = {
       "random-labels": els.studyRandomLabels,
@@ -724,10 +738,24 @@ export function createLabPanels(doc, callbacks) {
     };
     for (const [key, node] of Object.entries(map)) {
       if (!node) continue;
-      node.open = key === studyId;
+      node.open = studyId !== "none" && key === studyId;
     }
     if (studyId === "leaderboard") {
       renderRealLandCover();
+    }
+  }
+
+  function setFlowExcluded(excluded) {
+    const next = Boolean(excluded);
+    if (flowRafId !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(flowRafId);
+      flowRafId = null;
+    }
+    flowExcluded = next;
+    flowProgress = next ? 1 : 0;
+    if (lastContext) drawFlowFrame(lastContext);
+    if (typeof callbacks.onFlowExcludedChange === "function") {
+      callbacks.onFlowExcludedChange(flowExcluded);
     }
   }
 
@@ -1092,6 +1120,8 @@ export function createLabPanels(doc, callbacks) {
     redrawCharts,
     renderChartTo,
     openStudy,
+    getOpenStudies,
+    setFlowExcluded,
     isFlowExcluded: () => flowExcluded,
     markDetectiveStep,
     resetDetective,
